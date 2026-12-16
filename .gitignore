@@ -1,0 +1,28 @@
+# Dependencies and build output
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# Playwright
+test-results/
+playwright-report/
+
+# Logs
+*.log
+pnpm-debug.log*
+
+# Secrets and local-only config
+.env
+.env.*
+!.env.example
+CLAUDE.local.md
+.claude/settings.local.json
+
+# AWS CDK (M3)
+cdk.out/
+
+# OS / editor
+.DS_Store
+.vscode/
+.idea/
