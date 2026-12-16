@@ -9,9 +9,23 @@
     <main>
       <h1>Focus Blocker</h1>
       <h2>Block list</h2>
+      <form id="add-form">
+        <label for="site-input">Site to block</label>
+        <div class="row">
+          <input
+            id="site-input"
+            type="text"
+            maxlength="300"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="facebook.com"
+          />
+          <button type="submit">Add</button>
+        </div>
+      </form>
+      <p id="error" role="alert" hidden></p>
       <ul id="site-list"></ul>
       <p id="empty" hidden></p>
-      <p id="error" role="alert" hidden></p>
     </main>
     <script type="module" src="./popup.ts"></script>
   </body>

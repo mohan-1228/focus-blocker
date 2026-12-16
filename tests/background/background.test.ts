@@ -81,29 +81,91 @@ describe("background: getState", () => {
 });
 
 describe("background: commands not built yet", () => {
-  // Placeholder pinned on purpose: replace with real behavior in #8 (addSite, removeSite) and #9 (startSession).
-  it("#7: answers addSite, removeSite and startSession with INTERNAL_ERROR and changes nothing", async () => {
+  // Placeholder pinned on purpose: replace with real behavior in #9 (startSession).
+  it("#7: answers startSession with INTERNAL_ERROR and changes nothing", async () => {
     const stored = {
       schemaVersion: 1,
       blockList: ["facebook.com"],
       session: null,
     };
     const bg = setup(stored);
-    for (const message of [
-      { type: "addSite", input: "instagram.com" },
-      { type: "removeSite", domain: "facebook.com" },
-      { type: "startSession", minutes: "25" },
-    ]) {
-      expect(
-        await bg.handleMessage(message, POPUP),
-        message.type,
-      ).toMatchObject({
-        ok: false,
-        error: { code: "INTERNAL_ERROR" },
-      });
-    }
+    expect(
+      await bg.handleMessage({ type: "startSession", minutes: "25" }, POPUP),
+    ).toMatchObject({ ok: false, error: { code: "INTERNAL_ERROR" } });
     expect(storage.saves).toBe(0);
     expect(storage.raw).toEqual(stored);
+  });
+});
+
+describe("background: managing the block list (S4)", () => {
+  const listed = (blockList: string[]) => ({
+    schemaVersion: 1,
+    blockList,
+    session: null,
+  });
+
+  it("S4.1: addSite saves the normalized domain and returns the new state", async () => {
+    const bg = setup(listed(["facebook.com"]));
+    const result = await bg.handleMessage(
+      { type: "addSite", input: " https://WWW.Instagram.com/ " },
+      POPUP,
+    );
+    expect(result).toEqual({
+      ok: true,
+      state: listed(["facebook.com", "instagram.com"]),
+    });
+    expect(storage.saves).toBe(1);
+    expect(storage.raw).toEqual(listed(["facebook.com", "instagram.com"]));
+  });
+
+  it("S4.2: a rejected add returns the error and saves nothing", async () => {
+    const bg = setup(listed(["facebook.com"]));
+    expect(
+      await bg.handleMessage({ type: "addSite", input: "hello" }, POPUP),
+    ).toMatchObject({ ok: false, error: { code: "INVALID_DOMAIN" } });
+    expect(storage.saves).toBe(0);
+  });
+
+  it("S4.4: removeSite saves the shorter list, so it stays removed for later tasks", async () => {
+    const bg = setup(listed(["facebook.com", "instagram.com"]));
+    expect(
+      await bg.handleMessage(
+        { type: "removeSite", domain: "facebook.com" },
+        POPUP,
+      ),
+    ).toEqual({ ok: true, state: listed(["instagram.com"]) });
+    expect(await bg.handleMessage({ type: "getState" }, POPUP)).toEqual({
+      ok: true,
+      state: listed(["instagram.com"]),
+    });
+  });
+
+  it("D3: removing a domain that isn't listed returns NOT_FOUND and saves nothing", async () => {
+    const bg = setup(listed(["facebook.com"]));
+    expect(
+      await bg.handleMessage(
+        { type: "removeSite", domain: "amazon.com" },
+        POPUP,
+      ),
+    ).toMatchObject({ ok: false, error: { code: "NOT_FOUND" } });
+    expect(storage.saves).toBe(0);
+  });
+
+  it("#8: never logs the domains being added or removed", async () => {
+    const bg = setup(listed([]));
+    await bg.handleMessage(
+      { type: "addSite", input: "private-diary.com" },
+      POPUP,
+    );
+    await bg.handleMessage(
+      { type: "addSite", input: "private-diary.com" },
+      POPUP,
+    );
+    await bg.handleMessage(
+      { type: "removeSite", domain: "private-diary.com" },
+      POPUP,
+    );
+    expect(log.text()).not.toContain("private-diary");
   });
 });
 

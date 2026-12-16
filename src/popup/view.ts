@@ -1,11 +1,20 @@
-// The popup's view-model (architecture §2): pure, so popup.ts only has to render it.
+// The popup's model and view (architecture §2): pure, so popup.ts only renders and sends commands.
+import type { State } from "../core/state";
 import type { Result } from "../shared/messages";
+
+/** What the popup remembers between replies. */
+export type PopupModel = {
+  /** The last good state from the worker; null until the first answer arrives. */
+  state: State | null;
+  /** The latest error to show; null when the last command succeeded. */
+  errorText: string | null;
+};
 
 export type PopupView = {
   sites: string[];
   /** Shown when the block list is empty; null hides it. */
   emptyText: string | null;
-  /** Shown when the worker returned an error or no answer; null hides it. */
+  /** Shown when the worker rejected a command or gave no answer; null hides it. */
   errorText: string | null;
 };
 
@@ -13,17 +22,26 @@ export const EMPTY_TEXT = "No sites on your block list yet.";
 export const NO_ANSWER_TEXT =
   "Couldn't reach Focus Blocker. Close and reopen the popup.";
 
-/** Turns the worker's answer (or no answer) into what the popup shows. */
-export function view(reply: unknown): PopupView {
+export const initialModel: PopupModel = { state: null, errorText: null };
+
+/**
+ * Folds a worker reply into the model. A rejection or a missing/malformed reply keeps the last
+ * good state, so the list stays on screen with the error under it.
+ */
+export function applyReply(model: PopupModel, reply: unknown): PopupModel {
   if (!isResult(reply))
-    return { sites: [], emptyText: null, errorText: NO_ANSWER_TEXT };
-  if (!reply.ok)
-    return { sites: [], emptyText: null, errorText: reply.error.message };
-  const sites = reply.state.blockList;
+    return { state: model.state, errorText: NO_ANSWER_TEXT };
+  if (!reply.ok) return { state: model.state, errorText: reply.error.message };
+  return { state: reply.state, errorText: null };
+}
+
+/** Turns the model into what the popup shows. */
+export function view(model: PopupModel): PopupView {
+  const sites = model.state?.blockList ?? [];
   return {
     sites,
-    emptyText: sites.length === 0 ? EMPTY_TEXT : null,
-    errorText: null,
+    emptyText: model.state !== null && sites.length === 0 ? EMPTY_TEXT : null,
+    errorText: model.errorText,
   };
 }
 
