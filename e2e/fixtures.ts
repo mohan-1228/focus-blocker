@@ -5,6 +5,9 @@
 // - The server answers every request with a page naming the host it was asked for, and logs that host,
 //   so a test can prove a blocked request never left the browser.
 // - `launchExtension(profileDir)` is exported so restart tests (issue #13) can relaunch the same profile.
+//
+// Never use real accounts, passwords or tokens in e2e tests: traces of failed tests (screenshots, DOM,
+// network) are uploaded as CI artifacts that anyone with read access to this public repo can download.
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -126,12 +129,19 @@ export const test = base.extend<Fixtures, { server: TestServer }>({
       screenshots: true,
       snapshots: true,
     });
-    await use(launched);
-    const failed = testInfo.status !== testInfo.expectedStatus;
-    await launched.context.tracing.stop(
-      failed ? { path: testInfo.outputPath("trace.zip") } : {},
-    );
-    await launched.context.close();
+    try {
+      await use(launched);
+    } finally {
+      try {
+        const failed = testInfo.status !== testInfo.expectedStatus;
+        await launched.context.tracing.stop(
+          failed ? { path: testInfo.outputPath("trace.zip") } : {},
+        );
+      } finally {
+        // Always close the browser, even if saving the trace fails.
+        await launched.context.close();
+      }
+    }
   },
 
   context: async ({ extension }, use) => use(extension.context),
