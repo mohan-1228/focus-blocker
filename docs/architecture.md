@@ -160,7 +160,7 @@ There is no public-suffix list in M1: a multi-label suffix like `co.uk` passes a
 
 - Vite (`vite.config.ts`) with `root: "src"`, `publicDir: "../public"`, `outDir: "../dist"`, **`emptyOutDir: true`** (the outDir is outside the root, so Vite won't clear it otherwise and stale chunks would be loaded unpacked). Inputs: `background/service-worker.ts`, `popup/popup.html`.
 - Vitest has its **own `vitest.config.ts`** at the repo root (root `.`, `include: ["tests/**/*.test.ts"]`), so it does not inherit `root: "src"`.
-- Fixed names, no hashes: `entryFileNames: "[name].js"`, `chunkFileNames: "chunks/[name].js"`, `assetFileNames: "assets/[name][extname]"`. Expected output (confirmed in issue 1): `dist/manifest.json`, `dist/icons/*`, `dist/service-worker.js`, `dist/popup/popup.html`, `dist/popup.js`, `dist/assets/popup.css`, shared core code in `dist/chunks/`.
+- Fixed names, no hashes: `entryFileNames: "[name].js"`, `chunkFileNames: "chunks/[name].js"`, `assetFileNames: "assets/[name][extname]"`. Expected output (confirmed in issue 1): `dist/manifest.json`, `dist/icons/*`, `dist/service-worker.js`, `dist/popup/popup.html`, `dist/popup.js`, `dist/assets/popup.css`, shared core code in `dist/chunks/` (only once the worker and popup import common modules). Vite 8 uses `build.rolldownOptions`; `modulePreload: false`.
 - ES-module worker: `"background": { "service_worker": "service-worker.js", "type": "module" }`; `"action": { "default_popup": "popup/popup.html" }`.
 - New scripts: `build`, `test:coverage`, `test:e2e` (= `pnpm build && playwright test`, so e2e always loads a fresh build).
 
