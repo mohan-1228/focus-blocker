@@ -1,6 +1,7 @@
 // The worker's logic, with Chrome APIs injected (architecture §1). service-worker.ts wires the real
 // adapters; tests pass fakes.
 import type { StoragePort } from "../adapters/storage";
+import { decide, type Effect } from "../core/decide";
 import { parseStoredState, type State } from "../core/state";
 import {
   errorResult,
@@ -60,15 +61,26 @@ export function createBackground(deps: BackgroundDeps) {
     return loaded.state;
   }
 
-  async function execute(command: Command): Promise<Result> {
-    const state = await loadState();
-    switch (command.type) {
-      case "getState":
-        return { ok: true, state };
-      default:
-        // Implemented in issues #8 (addSite, removeSite) and #9 (startSession).
-        return errorResult("INTERNAL_ERROR", "Not available yet.");
+  /** Runs a decision's plan of effects, in order (architecture §4: the shell owns all I/O). */
+  async function runPlan(state: State, plan: Effect[]): Promise<void> {
+    for (const effect of plan) {
+      switch (effect.type) {
+        case "save":
+          await storage.save(state);
+          break;
+      }
     }
+  }
+
+  async function execute(command: Command): Promise<Result> {
+    if (command.type === "startSession") {
+      // Implemented in issue #9.
+      return errorResult("INTERNAL_ERROR", "Not available yet.");
+    }
+    const decision = decide(await loadState(), command);
+    if (!decision.ok) return { ok: false, error: decision.error };
+    await runPlan(decision.state, decision.plan);
+    return { ok: true, state: decision.state };
   }
 
   return {

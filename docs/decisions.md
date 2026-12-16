@@ -5,6 +5,22 @@ Newest at the top. One entry per decision.
 
 ---
 
+## 2026-12-16: No backup of corrupt stored state
+
+**Context:** The issue #7 security scan noted that when stored data is corrupt, the loader uses the default state, and the next save (an `addSite`, a session start) overwrites the corrupt data.
+
+**Decision:** Don't keep a backup copy. The loader logs that the data was unusable (no values), and the next save replaces it.
+
+**Why:**
+
+- The extension can't read corrupt data anyway, so a backup would only help a manual recovery in DevTools.
+- Corruption only happens through DevTools tampering (an accepted limitation, architecture §12) or a bug.
+- A backup means a second storage key, its own validation, and a cleanup rule, for almost no user value.
+
+**Alternatives considered:** copy the raw value to a `state-corrupt-backup` key before the first overwrite. Revisit if real corruption is ever seen.
+
+---
+
 ## 2026-12-16: One end-of-session path with a 2-minute notify window
 
 **Context:** Code review found a race: when the `session-end` alarm woke a suspended worker, the top-level `reconcile` cleared the expired session silently first, so the alarm handler found nothing and the S6 notification never fired in normal use.
