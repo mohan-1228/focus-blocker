@@ -6,5 +6,5 @@
   "compilerOptions": {
     "types": ["chrome", "node"]
   },
-  "include": ["tests", "*.config.ts"]
+  "include": ["tests", "e2e", "*.config.ts"]
 }

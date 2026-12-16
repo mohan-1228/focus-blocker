@@ -3,3 +3,5 @@ coverage/
 pnpm-lock.yaml
 # Approved PRD stays byte-for-byte as approved
 docs/PRD.md
+test-results/
+playwright-report/

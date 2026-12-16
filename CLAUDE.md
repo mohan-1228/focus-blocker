@@ -17,6 +17,7 @@ nvm use            # Node 24 from .nvmrc
 pnpm install
 pnpm build          # → dist/ (load unpacked at chrome://extensions)
 pnpm test           # unit tests (vitest)
+pnpm test:e2e       # build, then Playwright e2e in headless Chromium (first time: pnpm exec playwright install chromium)
 pnpm test:watch
 pnpm lint
 pnpm format         # fix formatting
@@ -24,7 +25,7 @@ pnpm format:check
 pnpm typecheck      # tsconfig.json (src/, Chrome types) + tsconfig.node.json (configs, tests)
 ```
 
-CI (`.github/workflows/ci.yml`) runs: lint, format:check, typecheck, test, audit. Run all four locally before committing.
+CI (`.github/workflows/ci.yml`) runs: lint, format:check, typecheck, test, audit, and a separate e2e job. Run them locally before committing.
 
 ## Folder structure
 
@@ -32,7 +33,7 @@ CI (`.github/workflows/ci.yml`) runs: lint, format:check, typecheck, test, audit
 src/        extension source: core/, shared/, adapters/, background/, popup/
 public/     copied as-is into dist/: manifest.json, icons/
 tests/      vitest tests (*.test.ts); tests/build/ builds the real config into a temp folder
-e2e/        Playwright specs (added in issue #6)
+e2e/        Playwright specs; fixtures.ts = local server + Chromium with the extension loaded
 docs/       PRD.md, decisions.md, architecture.md
 .github/    CI, Dependabot, PR template
 ```

@@ -186,7 +186,8 @@ There is no public-suffix list in M1: a multi-label suffix like `co.uk` passes a
   - **Alarm wake** (sessions are ≥ 5 min, so e2e can't wait for a real one): the test seeds a session through the worker (`serviceWorker.evaluate`: save `endsAt = now + 10 s`, set rule 1 and the alarm; test-only, same as DevTools access), stops the worker, waits, then asserts the session is cleared, `blocked.test` loads, and `chrome.notifications.getAll()` holds one notification.
   - **Stopping the worker**: CDP `ServiceWorker.stopAllWorkers` from a browser CDP session. This is unproven for extension workers and is what PRD spike 1 (issue 8) checks. Fallback: let Chrome's ~30 s idle suspension stop it (seed `endsAt = now + 45 s`, keep no extension pages open).
 - **CI**: a separate `e2e` job on every PR (Playwright browser cached). Fallback if headless fails on Ubuntu: `xvfb-run`.
-- **Traceability**: test names carry the story and the PRD criterion row, e.g. `S4.3: rejects duplicate domain` = S4, 3rd row of its PRD §5 table. Design additions use their §14 IDs (`D3: …`). (Update `CLAUDE.md`'s naming rule and folder list to match after this merges.)
+- **Spike results (issue #6, Playwright 1.66, Chromium 160)**: the `chromium` channel loads the unpacked extension headless; one DNR `block` rule with `requestDomains: ["blocked.test"]` blocks `blocked.test`, `m.blocked.test` and the trailing-dot `blocked.test.` before render (`net::ERR_BLOCKED_BY_CLIENT`), and leaves `notblocked.test` and `blocked.test.evil.test` alone; the blocked requests never reach the test server. The `sub_frame` type blocks a listed domain embedded in an iframe on an allowed page. No extra trailing-dot handling is needed. Harness: `e2e/fixtures.ts` (`launchExtension(profileDir)`, `findServiceWorker`, `extensionId`, a request log, traces kept on failure).
+- **Traceability**: test names carry the story and the PRD criterion row, e.g. `S4.3: rejects duplicate domain` = S4, 3rd row of its PRD §5 table. Design additions use their §14 IDs (`D3: …`).
 
 ## 12. Known limitations (accepted)
 
@@ -194,7 +195,6 @@ There is no public-suffix list in M1: a multi-label suffix like `co.uk` passes a
 - Tampering via DevTools on the extension's own pages (`chrome.storage.local.clear()`, `updateDynamicRules`): same class as R4.
 - Changing the system clock: forward ends a session early (Q4; M3 hardening idea: server time); backward only extends it (harmless).
 - Incognito windows are not blocked until "Allow in Incognito" is enabled; S13 only warns.
-- Trailing-dot hosts (`blocked.test.`): issue 2 checks whether DNR `requestDomains` blocks them. If it does not, issue 2 adds handling (e.g. a second rule) or this line records it as an accepted limitation.
 - Multi-label public suffixes (`co.uk`) are accepted as domains and block a whole suffix (§5).
 - Other browsers and Chrome profiles are not covered.
 
