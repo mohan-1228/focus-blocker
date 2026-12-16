@@ -132,7 +132,7 @@ All accepted as recommended. `docs/architecture.md` references these as `Qn`.
 
 - TypeScript 7 + ignore peer warnings: risky, untested lint behavior.
 
-**Consequences:** Upgrade to 7 once `typescript-eslint` supports it (Dependabot will propose it).
+**Consequences:** Dependabot ignores TypeScript major updates (`.github/dependabot.yml`), because merging its 7.0.2 bump turned CI red on 2026-12-16. To upgrade: check that `typescript-eslint` supports 7, remove the ignore rule, then bump.
 
 ---
 
