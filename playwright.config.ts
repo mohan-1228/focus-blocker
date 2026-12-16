@@ -11,5 +11,5 @@ export default defineConfig({
   retries: 0,
   timeout: 30_000,
   reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
-  use: { trace: "retain-on-failure" },
+  // Traces are recorded in e2e/fixtures.ts (launchPersistentContext bypasses `use.trace`).
 });
