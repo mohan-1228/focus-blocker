@@ -1,19 +1,21 @@
 # focus-blocker
 
 Chrome extension (Manifest V3) that locks distracting sites until a study timer ends. Single user, local-only in v1.
-Requirements live in `docs/PRD.md` (approved; source of truth). Architecture: `docs/architecture.md` (once written).
+Requirements live in `docs/PRD.md` (approved; source of truth). Architecture: `docs/architecture.md` (approved).
 
 ## Stack
 
 - TypeScript (strict, pinned to 6.0.x: see `docs/decisions.md`), pnpm 9
 - vitest (unit), Playwright (e2e, added in M1), eslint + prettier
-- Vite build (added in M1). No runtime dependencies.
+- Vite build (`vite.config.ts`; vitest has its own `vitest.config.ts`). No runtime dependencies.
 - No AWS until M3 (S11): CDK goes in `infra/`.
 
 ## Commands
 
 ```bash
+nvm use            # Node 24 from .nvmrc
 pnpm install
+pnpm build          # → dist/ (load unpacked at chrome://extensions)
 pnpm test           # unit tests (vitest)
 pnpm test:watch
 pnpm lint
@@ -27,8 +29,10 @@ CI (`.github/workflows/ci.yml`) runs: lint, format:check, typecheck, test, audit
 ## Folder structure
 
 ```
-src/        extension source (worker, popup, core logic)
-tests/      vitest unit tests (*.test.ts)
+src/        extension source: core/, shared/, adapters/, background/, popup/
+public/     copied as-is into dist/: manifest.json, icons/
+tests/      vitest tests (*.test.ts), incl. tests/build/ (runs the real build)
+e2e/        Playwright specs (added in issue #6)
 docs/       PRD.md, decisions.md, architecture.md
 .github/    CI, Dependabot, PR template
 ```
@@ -39,5 +43,5 @@ docs/       PRD.md, decisions.md, architecture.md
 - Session state is driven by a stored end timestamp (wall clock), never in-memory timers: MV3 service workers get suspended.
 - Use `chrome.alarms` for timing and `declarativeNetRequest` dynamic rules for blocking.
 - Request only the minimum extension permissions; no remote code, no `eval`.
-- Each PRD acceptance criterion (Given/When/Then) maps to at least one test; name tests after the story ID, e.g. `S4: rejects duplicate domain`.
+- Each PRD acceptance criterion (Given/When/Then) maps to at least one test; name tests after the PRD criterion row, e.g. `S4.3: rejects duplicate domain` (S4, 3rd row of its PRD §5 table); design additions use their architecture §14 ID, e.g. `D3: …`.
 - Don't edit `docs/PRD.md` without asking; it is approved.

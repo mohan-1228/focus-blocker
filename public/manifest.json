@@ -1,0 +1,29 @@
+{
+  "manifest_version": 3,
+  "name": "Focus Blocker",
+  "version": "0.1.0",
+  "description": "Locks distracting sites until your study timer ends.",
+  "background": { "service_worker": "service-worker.js", "type": "module" },
+  "action": {
+    "default_popup": "popup/popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon-16.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "permissions": [
+    "storage",
+    "alarms",
+    "declarativeNetRequest",
+    "notifications",
+    "tabs"
+  ],
+  "incognito": "spanning",
+  "minimum_chrome_version": "120"
+}
