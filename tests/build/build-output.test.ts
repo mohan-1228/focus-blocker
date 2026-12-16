@@ -1,19 +1,24 @@
-// Issue #5: checks that `pnpm build` produces a dist/ folder Chrome can load unpacked.
-// Runs the real build once, so this file is slower than pure unit tests (a few seconds).
-import { execFileSync } from "node:child_process";
+// Issue #5 (architecture §9, §10): checks that the Vite build produces a folder Chrome can load unpacked.
+// No PRD story covers the build, so test names carry the issue number ("#5: ...") instead of a criterion ID.
+//
+// The real config is built into a temporary folder, not dist/, so `pnpm test` never wipes the dist/
+// you have loaded in Chrome and never races `pnpm test:e2e` (which reads dist/).
 import {
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   readdirSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
-import { join, resolve } from "node:path";
-import { beforeAll, describe, expect, it } from "vitest";
+import { tmpdir } from "node:os";
+import { dirname, join, relative, resolve, sep } from "node:path";
+import { build } from "vite";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const root = resolve(import.meta.dirname, "../..");
-const dist = join(root, "dist");
-const staleFile = join(dist, "chunks", "stale-from-old-build.js");
+let out = "";
 
 type Manifest = {
   manifest_version: number;
@@ -26,21 +31,44 @@ type Manifest = {
   icons?: Record<string, string>;
 };
 
+/** Every file in the build output, as a posix-style path relative to it (e.g. "popup/popup.html"). */
+function listOutput(): string[] {
+  return readdirSync(out, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) =>
+      relative(out, join(entry.parentPath, entry.name)).split(sep).join("/"),
+    );
+}
+
 function readManifest(): Manifest {
   return JSON.parse(
-    readFileSync(join(dist, "manifest.json"), "utf8"),
+    readFileSync(join(out, "manifest.json"), "utf8"),
   ) as Manifest;
 }
 
-beforeAll(() => {
-  // Plant a stale file first, so we can prove the build empties dist/ before writing.
-  mkdirSync(join(dist, "chunks"), { recursive: true });
-  writeFileSync(staleFile, "// left over from an old build\n");
-  execFileSync("pnpm", ["build"], { cwd: root, stdio: "pipe" });
+beforeAll(async () => {
+  out = mkdtempSync(join(tmpdir(), "focus-blocker-build-"));
+  // Plant stale files first (one at the root, one in a folder the build writes) to prove the output is emptied.
+  mkdirSync(join(out, "assets"), { recursive: true });
+  writeFileSync(join(out, "stale-root.js"), "// left over from an old build\n");
+  writeFileSync(
+    join(out, "assets", "stale.css"),
+    "/* left over from an old build */\n",
+  );
+  // Same config file as `pnpm build`; only the output folder is overridden.
+  await build({
+    configFile: join(root, "vite.config.ts"),
+    logLevel: "silent",
+    build: { outDir: out },
+  });
 }, 60_000);
 
+afterAll(() => {
+  if (out) rmSync(out, { recursive: true, force: true });
+});
+
 describe("build output (issue #5)", () => {
-  it("writes the manifest, worker, popup page, popup script, popup css and icons with fixed names", () => {
+  it("#5: writes the manifest, worker, popup page, popup script, popup css and icons with fixed names", () => {
     const expected = [
       "manifest.json",
       "service-worker.js",
@@ -51,24 +79,24 @@ describe("build output (issue #5)", () => {
       "icons/icon-48.png",
       "icons/icon-128.png",
     ];
-    const missing = expected.filter((file) => !existsSync(join(dist, file)));
-    expect(missing).toEqual([]);
+    expect(expected.filter((file) => !existsSync(join(out, file)))).toEqual([]);
   });
 
-  it("uses no content hashes in any output file name", () => {
-    const files = readdirSync(dist, { recursive: true }).map(String);
-    // Vite's default hashed names look like "popup-B3x9KqZ1.js".
-    const hashed = files.filter((file) =>
-      /-[A-Za-z0-9_-]{8}\.(js|css)$/.test(file),
+  it("#5: uses no content hashes in any output file name", () => {
+    // Vite's hashed names look like "popup-B3x9KqZ1.js": a dash, 8 base64url chars including a digit.
+    // Requiring a digit keeps real names such as "popup-controls.js" from matching.
+    const hashed = listOutput().filter((file) =>
+      /-(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{8}\.(js|css)$/.test(file),
     );
     expect(hashed).toEqual([]);
   });
 
-  it("empties dist/ first, so no stale chunks from an old build survive", () => {
-    expect(existsSync(staleFile)).toBe(false);
+  it("#5: empties the output folder first, so no stale files from an old build survive", () => {
+    expect(existsSync(join(out, "stale-root.js"))).toBe(false);
+    expect(existsSync(join(out, "assets", "stale.css"))).toBe(false);
   });
 
-  it("declares an MV3 ES-module service worker and the popup page", () => {
+  it("#5: declares an MV3 ES-module service worker and the popup page", () => {
     const manifest = readManifest();
     expect(manifest.manifest_version).toBe(3);
     expect(manifest.background).toEqual({
@@ -78,7 +106,7 @@ describe("build output (issue #5)", () => {
     expect(manifest.action?.default_popup).toBe("popup/popup.html");
   });
 
-  it("points every manifest path at a file that exists in dist/", () => {
+  it("#5: points every manifest path at a file that exists in the output", () => {
     const manifest = readManifest();
     const paths = [
       manifest.background?.service_worker,
@@ -86,10 +114,10 @@ describe("build output (issue #5)", () => {
       ...Object.values(manifest.icons ?? {}),
     ].filter((p): p is string => typeof p === "string");
     expect(paths.length).toBeGreaterThan(0);
-    expect(paths.filter((p) => !existsSync(join(dist, p)))).toEqual([]);
+    expect(paths.filter((p) => !existsSync(join(out, p)))).toEqual([]);
   });
 
-  it("requests exactly the five permissions from architecture §9 and nothing broader", () => {
+  it("#5: requests exactly the five permissions from architecture §9 and nothing broader", () => {
     const manifest = readManifest();
     expect([...(manifest.permissions ?? [])].sort()).toEqual(
       [
@@ -105,14 +133,24 @@ describe("build output (issue #5)", () => {
     expect(manifest.externally_connectable).toBeUndefined();
   });
 
-  it("loads the popup script and stylesheet from the popup page", () => {
-    const html = readFileSync(join(dist, "popup/popup.html"), "utf8");
-    expect(html).toMatch(/src="[./]*\/?popup\.js"/);
-    expect(html).toMatch(/href="[./]*\/?assets\/popup\.css"/);
+  it("#5: links the popup page to its script and stylesheet, and both links resolve to real files", () => {
+    const pagePath = "popup/popup.html";
+    const html = readFileSync(join(out, pagePath), "utf8");
+    const scripts = [...html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g)].map(
+      (m) => m[1] ?? "",
+    );
+    const styles = [
+      ...html.matchAll(/<link\b[^>]*\brel="stylesheet"[^>]*\bhref="([^"]+)"/g),
+    ].map((m) => m[1] ?? "");
+    // "/x" resolves from the extension root; anything else from the page's own folder.
+    const toFile = (ref: string) =>
+      ref.startsWith("/") ? ref.slice(1) : join(dirname(pagePath), ref);
+    expect(scripts.map(toFile)).toEqual(["popup.js"]);
+    expect(styles.map(toFile)).toEqual(["assets/popup.css"]);
   });
 
   // Hardening from the issue #5 security scan: guard tests that fail if a later change loosens the build.
-  it("ships only allow-listed files, so nothing dropped into public/ leaks into the extension", () => {
+  it("#5: ships only allow-listed files, so nothing dropped into public/ leaks into the extension", () => {
     const allowed = [
       /^manifest\.json$/,
       /^service-worker\.js$/,
@@ -120,35 +158,28 @@ describe("build output (issue #5)", () => {
       /^popup\/popup\.html$/,
       /^assets\/popup\.css$/,
       /^icons\/icon-(16|48|128)\.png$/,
-      /^chunks\/[\w-]+\.js$/,
+      // Shared chunks get readable, lowercase names; a hashed name (mixed case) is rejected.
+      /^chunks\/[a-z][a-z0-9-]*\.js$/,
     ];
-    const files = readdirSync(dist, { recursive: true, withFileTypes: true })
-      .filter((entry) => entry.isFile())
-      .map((entry) =>
-        join(entry.parentPath, entry.name)
-          .slice(dist.length + 1)
-          .split("\\")
-          .join("/"),
-      );
     expect(
-      files.filter((file) => !allowed.some((re) => re.test(file))),
+      listOutput().filter((file) => !allowed.some((re) => re.test(file))),
     ).toEqual([]);
   });
 
-  it("emits no source maps", () => {
-    const files = readdirSync(dist, { recursive: true }).map(String);
-    expect(files.filter((file) => file.endsWith(".map"))).toEqual([]);
+  it("#5: emits no source maps", () => {
+    expect(listOutput().filter((file) => file.endsWith(".map"))).toEqual([]);
   });
 
-  it("contains no eval or new Function in shipped JavaScript, and keeps the default MV3 CSP", () => {
-    const jsFiles = readdirSync(dist, { recursive: true })
-      .map(String)
-      .filter((file) => file.endsWith(".js"));
-    const offenders = jsFiles.filter((file) =>
-      /\beval\s*\(|new\s+Function\s*\(/.test(
-        readFileSync(join(dist, file), "utf8"),
-      ),
-    );
+  it("#5: contains no eval or new Function in shipped JavaScript, and keeps the default MV3 CSP", () => {
+    // Best effort: a text search over the bundle. It won't catch obfuscated forms (globalThis["ev" + "al"]);
+    // Chrome's default MV3 CSP blocks eval at runtime anyway. This guard is about our own source.
+    const offenders = listOutput()
+      .filter((file) => file.endsWith(".js"))
+      .filter((file) =>
+        /\beval\s*\(|new\s+Function\s*\(/.test(
+          readFileSync(join(out, file), "utf8"),
+        ),
+      );
     expect(offenders).toEqual([]);
     expect(readManifest()).not.toHaveProperty("content_security_policy");
   });

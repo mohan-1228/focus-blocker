@@ -1,0 +1,10 @@
+{
+  // Node-side code: Vite/vitest configs and tests. They run in Node, so they get Node types.
+  // Browser code (src/) is checked by tsconfig.json with Chrome types only, so a stray
+  // `process` or `Buffer` in the worker or popup fails typecheck instead of failing in Chrome.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["chrome", "node"]
+  },
+  "include": ["tests", "*.config.ts"]
+}

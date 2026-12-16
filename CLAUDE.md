@@ -21,7 +21,7 @@ pnpm test:watch
 pnpm lint
 pnpm format         # fix formatting
 pnpm format:check
-pnpm typecheck
+pnpm typecheck      # tsconfig.json (src/, Chrome types) + tsconfig.node.json (configs, tests)
 ```
 
 CI (`.github/workflows/ci.yml`) runs: lint, format:check, typecheck, test, audit. Run all four locally before committing.
@@ -31,7 +31,7 @@ CI (`.github/workflows/ci.yml`) runs: lint, format:check, typecheck, test, audit
 ```
 src/        extension source: core/, shared/, adapters/, background/, popup/
 public/     copied as-is into dist/: manifest.json, icons/
-tests/      vitest tests (*.test.ts), incl. tests/build/ (runs the real build)
+tests/      vitest tests (*.test.ts); tests/build/ builds the real config into a temp folder
 e2e/        Playwright specs (added in issue #6)
 docs/       PRD.md, decisions.md, architecture.md
 .github/    CI, Dependabot, PR template

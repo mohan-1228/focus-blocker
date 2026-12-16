@@ -153,13 +153,15 @@ There is no public-suffix list in M1: a multi-label suffix like `co.uk` passes a
 ## 9. Manifest
 
 - Permissions: `storage`, `alarms`, `declarativeNetRequest`, `notifications`, `tabs` (Q3: needed to read open-tab URLs; shows "Read your browsing history" at install).
+- `minimum_chrome_version: "120"` (MV3 ES-module workers, `declarativeNetRequest` `requestDomains`); `incognito: "spanning"` (Chrome's default, stated explicitly for S13).
 - `icons` and `action.default_icon` point to `icons/icon-*.png`; notifications use `iconUrl: "icons/icon-128.png"` (`type: "basic"` requires an icon, title and message).
 - No host permissions, no content scripts, no `externally_connectable`, no remote code, no `eval`. Keep the default MV3 content security policy (no `unsafe-eval`). The e2e `--host-resolver-rules` flag is test-only and never shipped.
 
 ## 10. Build
 
 - Vite (`vite.config.ts`) with `root: "src"`, `publicDir: "../public"`, `outDir: "../dist"`, **`emptyOutDir: true`** (the outDir is outside the root, so Vite won't clear it otherwise and stale chunks would be loaded unpacked). Inputs: `background/service-worker.ts`, `popup/popup.html`.
-- Vitest has its **own `vitest.config.ts`** at the repo root (root `.`, `include: ["tests/**/*.test.ts"]`), so it does not inherit `root: "src"`.
+- Vitest has its **own `vitest.config.ts`** at the repo root (root `.`, `include: ["tests/**/*.test.ts"]`), so it does not inherit `root: "src"`. The build test (`tests/build/`) runs this same config through Vite's `build()` API into a temp folder, so `pnpm test` never touches `dist/`.
+- Typecheck runs two configs: `tsconfig.json` (`src/`, Chrome types only, so Node globals fail) and `tsconfig.node.json` (configs and tests, plus Node types).
 - Fixed names, no hashes: `entryFileNames: "[name].js"`, `chunkFileNames: "chunks/[name].js"`, `assetFileNames: "assets/[name][extname]"`. Expected output (confirmed in issue 1): `dist/manifest.json`, `dist/icons/*`, `dist/service-worker.js`, `dist/popup/popup.html`, `dist/popup.js`, `dist/assets/popup.css`, shared core code in `dist/chunks/` (only once the worker and popup import common modules). Vite 8 uses `build.rolldownOptions`; `modulePreload: false`.
 - ES-module worker: `"background": { "service_worker": "service-worker.js", "type": "module" }`; `"action": { "default_popup": "popup/popup.html" }`.
 - New scripts: `build`, `test:coverage`, `test:e2e` (= `pnpm build && playwright test`, so e2e always loads a fresh build).
