@@ -9,3 +9,17 @@ h1 {
   margin: 0 0 8px;
   font-size: 1.1rem;
 }
+
+h2 {
+  margin: 12px 0 4px;
+  font-size: 0.95rem;
+}
+
+#site-list {
+  margin: 0;
+  padding-left: 18px;
+}
+
+#error {
+  color: #b91c1c;
+}
