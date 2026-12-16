@@ -4,6 +4,10 @@ import type { Command } from "../shared/messages";
 import { applyReply, initialModel, view, type PopupModel } from "./view";
 
 let model: PopupModel = initialModel;
+/** True while a command is in flight; further clicks are ignored so a double click acts once. */
+let busy = false;
+/** Bumped on every alert change, so a delayed announcement never shows a stale message. */
+let alertToken = 0;
 
 function byId<T extends HTMLElement>(id: string): T {
   const element = document.getElementById(id);
@@ -16,7 +20,25 @@ function showText(element: HTMLElement, text: string | null): void {
   element.hidden = text === null;
 }
 
-function siteItem(site: string): HTMLLIElement {
+/**
+ * Updates the always-present alert. It is cleared first and filled a moment later, so screen
+ * readers announce the message even when it repeats.
+ */
+function showError(text: string | null): void {
+  const alert = byId("error");
+  const input = byId("site-input");
+  const token = ++alertToken;
+  alert.textContent = "";
+  if (text === null) {
+    input.removeAttribute("aria-invalid");
+    return;
+  }
+  setTimeout(() => {
+    if (token === alertToken) alert.textContent = text;
+  }, 50);
+}
+
+function siteItem(site: string, index: number): HTMLLIElement {
   const item = document.createElement("li");
   const name = document.createElement("span");
   name.className = "site-name";
@@ -25,39 +47,63 @@ function siteItem(site: string): HTMLLIElement {
   remove.type = "button";
   remove.textContent = "Remove";
   remove.setAttribute("aria-label", `Remove ${site}`);
-  remove.addEventListener(
-    "click",
-    () => void send({ type: "removeSite", domain: site }),
-  );
+  remove.addEventListener("click", () => {
+    void send({ type: "removeSite", domain: site }).then((outcome) => {
+      if (outcome !== "ignored") focusAfterRemove(index);
+    });
+  });
   item.append(name, remove);
   return item;
+}
+
+/** Re-rendering destroys the clicked button, so move focus to the next Remove button or the input. */
+function focusAfterRemove(index: number): void {
+  const buttons =
+    byId("site-list").querySelectorAll<HTMLButtonElement>("button");
+  const next = buttons[Math.min(index, buttons.length - 1)];
+  (next ?? byId("site-input")).focus();
 }
 
 function render(): void {
   const shown = view(model);
   byId("site-list").replaceChildren(...shown.sites.map(siteItem));
   showText(byId("empty"), shown.emptyText);
-  showText(byId("error"), shown.errorText);
+  showError(shown.errorText);
 }
 
-/** Sends a command, folds the reply into the model, re-renders. Returns true if it succeeded. */
-async function send(command: Command): Promise<boolean> {
-  let reply: unknown;
+type Outcome = "ok" | "failed" | "ignored";
+
+/** Sends a command, folds the reply into the model and re-renders. Ignored while another is in flight. */
+async function send(command: Command): Promise<Outcome> {
+  if (busy) return "ignored";
+  busy = true;
   try {
-    reply = await chrome.runtime.sendMessage(command);
-  } catch (error) {
-    console.error("Focus Blocker: no answer from the worker", errorType(error));
+    let reply: unknown;
+    try {
+      reply = await chrome.runtime.sendMessage(command);
+    } catch (error) {
+      console.error(
+        "Focus Blocker: no answer from the worker",
+        errorType(error),
+      );
+    }
+    model = applyReply(model, reply);
+    render();
+    return model.errorText === null ? "ok" : "failed";
+  } finally {
+    busy = false;
   }
-  model = applyReply(model, reply);
-  render();
-  return model.errorText === null;
 }
 
 byId<HTMLFormElement>("add-form").addEventListener("submit", (event) => {
   event.preventDefault();
   const input = byId<HTMLInputElement>("site-input");
-  void send({ type: "addSite", input: input.value }).then((added) => {
-    if (added) input.value = "";
+  const sent = input.value;
+  void send({ type: "addSite", input: sent }).then((outcome) => {
+    if (outcome === "ignored") return;
+    if (outcome === "failed") input.setAttribute("aria-invalid", "true");
+    // Keep anything typed while the request was in flight.
+    else if (input.value === sent) input.value = "";
   });
 });
 

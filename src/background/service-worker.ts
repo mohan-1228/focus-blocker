@@ -1,4 +1,5 @@
 // MV3 service worker entry: wires the real Chrome adapters into createBackground.
+import { systemClock } from "../adapters/clock";
 import { chromeStorage } from "../adapters/storage";
 import { createBackground } from "./background";
 import { createMessageListener } from "./listener";
@@ -6,6 +7,7 @@ import { createMessageListener } from "./listener";
 const background = createBackground({
   storage: chromeStorage,
   log: console,
+  clock: systemClock,
   extensionId: chrome.runtime.id,
   popupUrl: chrome.runtime.getURL("popup/popup.html"),
 });

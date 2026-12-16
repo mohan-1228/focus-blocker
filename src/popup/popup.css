@@ -24,6 +24,10 @@ h2 {
   color: #b91c1c;
 }
 
+#error:empty {
+  margin: 0;
+}
+
 label {
   display: block;
   margin-bottom: 4px;

@@ -6,6 +6,8 @@ export class FakeStorage implements StoragePort {
   saves = 0;
   /** If set, the next load() throws this error once (simulates an unexpected failure). */
   failNextLoad: Error | null = null;
+  /** If set, the next save() throws this error once and stores nothing. */
+  failNextSave: Error | null = null;
 
   private held: Promise<void> | null = null;
 
@@ -34,6 +36,11 @@ export class FakeStorage implements StoragePort {
 
   async save(state: unknown): Promise<void> {
     this.saves++;
+    if (this.failNextSave) {
+      const error = this.failNextSave;
+      this.failNextSave = null;
+      throw error;
+    }
     this.raw = structuredClone(state);
   }
 }

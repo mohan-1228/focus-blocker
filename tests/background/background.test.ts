@@ -7,6 +7,7 @@ import { FakeStorage } from "../fakes/storage";
 const EXTENSION_ID = "abcdefghijklmnopabcdefghijklmnop";
 const POPUP_URL = `chrome-extension://${EXTENSION_ID}/popup/popup.html`;
 const POPUP = { id: EXTENSION_ID, url: POPUP_URL };
+const NOW = 1_800_000_000_000;
 
 let storage: FakeStorage;
 let log: FakeLog;
@@ -17,6 +18,7 @@ function setup(raw?: unknown) {
   return createBackground({
     storage,
     log,
+    clock: { now: () => NOW },
     extensionId: EXTENSION_ID,
     popupUrl: POPUP_URL,
   });
@@ -149,6 +151,24 @@ describe("background: managing the block list (S4)", () => {
       ),
     ).toMatchObject({ ok: false, error: { code: "NOT_FOUND" } });
     expect(storage.saves).toBe(0);
+  });
+
+  it("D14: a failed save returns INTERNAL_ERROR, keeps the old list, and the next add works", async () => {
+    const bg = setup(listed(["facebook.com"]));
+    storage.failNextSave = new Error("disk full");
+    expect(
+      await bg.handleMessage(
+        { type: "addSite", input: "instagram.com" },
+        POPUP,
+      ),
+    ).toMatchObject({ ok: false, error: { code: "INTERNAL_ERROR" } });
+    expect(storage.raw).toEqual(listed(["facebook.com"]));
+    expect(
+      await bg.handleMessage(
+        { type: "addSite", input: "instagram.com" },
+        POPUP,
+      ),
+    ).toEqual({ ok: true, state: listed(["facebook.com", "instagram.com"]) });
   });
 
   it("#8: never logs the domains being added or removed", async () => {
