@@ -24,7 +24,7 @@ Scope: PRD Must stories S1–S6 and S13 (see [`PRD.md`](PRD.md)). Decided in a d
  storage    DNR       alarms     tabs    notifs.    Date.now  ← chrome.* APIs
 ```
 
-- **Core (`src/core/`)** is pure TypeScript with no `chrome.*` calls. It holds every rule: domain normalization, duration validation, session math, lock rules, `settle()` (end-of-session planning, §7), and `decide()`, which returns new state plus a **plan of effects as data** (Q1). It never performs I/O, so it never sees an I/O failure.
+- **Core (`src/core/`)** is pure TypeScript with no `chrome.*` calls. It holds every rule: domain normalization, duration validation, session math, lock rules, `settle()` (end-of-session planning, §7), and `decide()`, which returns new state plus a **plan of effects as data** (Q1). It never performs I/O, so it never sees an I/O failure. It imports nothing from other layers; an ESLint `no-restricted-imports` rule on `src/core/**` enforces this.
 - **Shell (`src/background/background.ts`)** runs the plan through the adapters, in order, and owns failure handling and rollback (§4).
 - **Adapters (`src/adapters/`)** are thin wrappers, one per Chrome API, behind interfaces, so tests use in-memory fakes.
 - **The service worker is the single writer** of state. There is **no UI path** to stop a session or edit the list during one: no stop command exists, and edit commands are rejected. (The popup could technically call `chrome.storage` itself; not doing so is a code convention. DevTools tampering is an accepted limitation, §12.)
@@ -41,7 +41,8 @@ src/core/session.ts                   parseDuration, startSession, isActive, rem
 src/core/decide.ts                    decide(state, command, now) → { state, plan } | error
 src/core/settle.ts                    settle(state, now) → { state, plan } (end-of-session + stray-rule plan)
 src/core/state.ts                     State type, defaultState, parseStoredState (validating loader)
-src/shared/messages.ts                Command, Result, ErrorCode types; parseCommand (runtime validation)
+src/core/errors.ts                    ErrorCode, CoreError (re-exported by shared/messages)
+src/shared/messages.ts                Command, Result types; parseCommand (runtime validation)
 src/adapters/{storage,rules,alarms,tabs,notifier,clock}.ts
 src/background/queue.ts               serial task queue
 src/background/background.ts          createBackground(deps): handle, reconcile, onAlarm, runPlan
@@ -86,7 +87,7 @@ type State = {
 - **Empty list** (Q11): `EMPTY_LIST`, "Add at least one site first".
 - **List cap**: `addSite` rejects with `LIST_FULL` beyond 500 domains (keeps the single DNR rule well inside Chrome's limits).
 - **`removeSite`** normalizes its input; a domain not in the list → `NOT_FOUND`.
-- **Who runs effects**: `decide()` returns the plan; the shell's `runPlan` executes it step by step and maps failures to error codes. `decide()` itself only ever returns validation errors.
+- **Who runs effects**: `decide()` returns the plan; the shell's `runPlan` executes it step by step and maps failures to error codes. `decide()` itself only ever returns validation errors. Each effect carries all the data it needs (e.g. `{ type: "save", state }`), and `runPlan`'s switch is exhaustive, so a new effect type that isn't handled fails typecheck.
 - **Blocking before the session exists** (`startSession` order):
   1. install DNR rule 1 → on failure: nothing saved, return `BLOCKING_FAILED`;
   2. save the session → on failure: remove rule 1, return `START_FAILED`;

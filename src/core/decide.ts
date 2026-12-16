@@ -1,28 +1,39 @@
 // decide(): the pure rules for each command (architecture §1, §4). It returns the new state and a
 // plan of effects as data, or a validation error. It never does I/O; the worker runs the plan.
-import type { Command, ErrorCode } from "../shared/messages";
+import type { CoreError, ErrorCode } from "./errors";
 import { normalizeDomain } from "./domain";
 import { MAX_DOMAINS, type State } from "./state";
 
-/** One step for the worker to run. More effect types arrive with sessions (#9, #11). */
-export type Effect = { type: "save" };
+/**
+ * One step for the worker to run, carrying all the data it needs. Sessions add more effect types
+ * (#9–#13: set/remove the block rule, alarms, tab reloads, notify). Rollback of a failed plan is
+ * the shell's job: it undoes the effects it already ran (architecture §4).
+ */
+export type Effect = { type: "save"; state: State };
 
 export type Decision =
-  | { ok: true; state: State; plan: Effect[] }
-  | { ok: false; error: { code: ErrorCode; message: string } };
+  { ok: true; state: State; plan: Effect[] } | { ok: false; error: CoreError };
 
-/** The commands decided here; startSession arrives in #9. */
-export type ListCommand = Extract<
-  Command,
-  { type: "getState" | "addSite" | "removeSite" }
->;
+/**
+ * The commands decided here, defined in the core so it imports nothing from other layers.
+ * shared/messages' Command is structurally the same; startSession arrives in #9.
+ */
+export type ListCommand =
+  | { type: "getState" }
+  | { type: "addSite"; input: string }
+  | { type: "removeSite"; domain: string };
 
 const reject = (code: ErrorCode, message: string): Decision => ({
   ok: false,
   error: { code, message },
 });
 
-export function decide(state: State, command: ListCommand): Decision {
+/** Changes `state` by the list command's rules. `_now` (ms) is for session rules from #9. */
+export function decide(
+  state: State,
+  command: ListCommand,
+  _now: number,
+): Decision {
   switch (command.type) {
     case "getState":
       return { ok: true, state, plan: [] };
@@ -41,11 +52,7 @@ export function decide(state: State, command: ListCommand): Decision {
           `Your list is full (${MAX_DOMAINS} sites). Remove one first.`,
         );
       }
-      return {
-        ok: true,
-        state: { ...state, blockList: [...state.blockList, domain] },
-        plan: [{ type: "save" }],
-      };
+      return saved({ ...state, blockList: [...state.blockList, domain] });
     }
 
     case "removeSite": {
@@ -53,14 +60,14 @@ export function decide(state: State, command: ListCommand): Decision {
       if (domain === null || !state.blockList.includes(domain)) {
         return reject("NOT_FOUND", "That site isn't on your list.");
       }
-      return {
-        ok: true,
-        state: {
-          ...state,
-          blockList: state.blockList.filter((site) => site !== domain),
-        },
-        plan: [{ type: "save" }],
-      };
+      return saved({
+        ...state,
+        blockList: state.blockList.filter((site) => site !== domain),
+      });
     }
   }
+}
+
+function saved(next: State): Decision {
+  return { ok: true, state: next, plan: [{ type: "save", state: next }] };
 }

@@ -11,11 +11,13 @@
       <h2>Block list</h2>
       <form id="add-form">
         <label for="site-input">Site to block</label>
+        <!-- maxlength matches MAX_FIELD_LENGTH in src/shared/messages.ts; the worker enforces it too. -->
         <div class="row">
           <input
             id="site-input"
             type="text"
             maxlength="300"
+            aria-describedby="error"
             autocomplete="off"
             spellcheck="false"
             placeholder="facebook.com"
@@ -23,7 +25,8 @@
           <button type="submit">Add</button>
         </div>
       </form>
-      <p id="error" role="alert" hidden></p>
+      <!-- Always present (never hidden) so screen readers announce changes. -->
+      <p id="error" role="alert"></p>
       <ul id="site-list"></ul>
       <p id="empty" hidden></p>
     </main>

@@ -1,5 +1,6 @@
 // The worker's logic, with Chrome APIs injected (architecture §1). service-worker.ts wires the real
 // adapters; tests pass fakes.
+import type { Clock } from "../adapters/clock";
 import type { StoragePort } from "../adapters/storage";
 import { decide, type Effect } from "../core/decide";
 import { parseStoredState, type State } from "../core/state";
@@ -23,6 +24,7 @@ export type Sender = { id?: string | undefined; url?: string | undefined };
 export type BackgroundDeps = {
   storage: StoragePort;
   log: Logger;
+  clock: Clock;
   /** chrome.runtime.id */
   extensionId: string;
   /** chrome.runtime.getURL("popup/popup.html") */
@@ -30,7 +32,7 @@ export type BackgroundDeps = {
 };
 
 export function createBackground(deps: BackgroundDeps) {
-  const { storage, log } = deps;
+  const { storage, log, clock } = deps;
   const queue = createQueue();
 
   /** True only for this extension's popup page (exact URL, ignoring query and fragment). */
@@ -62,24 +64,29 @@ export function createBackground(deps: BackgroundDeps) {
   }
 
   /** Runs a decision's plan of effects, in order (architecture §4: the shell owns all I/O). */
-  async function runPlan(state: State, plan: Effect[]): Promise<void> {
+  async function runPlan(plan: Effect[]): Promise<void> {
     for (const effect of plan) {
       switch (effect.type) {
         case "save":
-          await storage.save(state);
+          await storage.save(effect.state);
           break;
+        default: {
+          // The compiler errors here if a new Effect type isn't handled.
+          const unhandled: never = effect.type;
+          throw new Error(`Unhandled effect: ${String(unhandled)}`);
+        }
       }
     }
   }
 
   async function execute(command: Command): Promise<Result> {
     if (command.type === "startSession") {
-      // Implemented in issue #9.
+      // TODO(#9): replace with the real startSession decision and plan.
       return errorResult("INTERNAL_ERROR", "Not available yet.");
     }
-    const decision = decide(await loadState(), command);
+    const decision = decide(await loadState(), command, clock.now());
     if (!decision.ok) return { ok: false, error: decision.error };
-    await runPlan(decision.state, decision.plan);
+    await runPlan(decision.plan);
     return { ok: true, state: decision.state };
   }
 

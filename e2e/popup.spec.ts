@@ -1,4 +1,5 @@
-// Issue #7 walking skeleton, end to end: popup → message → worker → storage → popup.
+// Popup end to end (issues #7, #8): popup → message → worker → storage → popup.
+import type { BrowserContext, Page, Worker } from "@playwright/test";
 import { expect, test } from "./fixtures";
 
 test("#7: the popup opens and shows an empty block list", async ({
@@ -45,7 +46,7 @@ test("S4.1: adding a site in the popup lists it normalized and keeps it after re
   const page = await context.newPage();
   await page.goto(popupUrl);
   await page.getByLabel("Site to block").fill(" https://WWW.Instagram.com/ ");
-  await page.getByRole("button", { name: "Add" }).click();
+  await page.getByRole("button", { name: "Add", exact: true }).click();
   await expect(page.locator("#site-list .site-name")).toHaveText([
     "instagram.com",
   ]);
@@ -63,8 +64,8 @@ test("S4.2: an invalid entry shows an error and leaves the list unchanged", asyn
   const page = await context.newPage();
   await page.goto(`chrome-extension://${extensionId}/popup/popup.html`);
   await page.getByLabel("Site to block").fill("hello");
-  await page.getByRole("button", { name: "Add" }).click();
-  await expect(page.getByRole("alert")).not.toBeEmpty();
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(page.getByRole("alert")).toHaveText(/Enter a website/);
   await expect(page.locator("#site-list li")).toHaveCount(0);
 });
 
@@ -92,4 +93,126 @@ test("S4.4: removing a site in the popup takes it off the list for good", async 
   await expect(page.locator("#site-list .site-name")).toHaveText([
     "other.test",
   ]);
+});
+
+/**
+ * Checks the alert stays empty once every reply has arrived and the alert's announce delay
+ * (50 ms in popup.ts) has passed. An auto-retrying check alone would pass before a late error appears.
+ */
+async function expectNoErrorAfterReplies(page: Page) {
+  await page.waitForTimeout(300);
+  expect(await page.getByRole("alert").textContent()).toBe("");
+}
+
+/** Opens the popup with `blockList` already stored. */
+async function openPopup(
+  {
+    context,
+    extensionId,
+    serviceWorker,
+  }: { context: BrowserContext; extensionId: string; serviceWorker: Worker },
+  blockList: string[],
+) {
+  await serviceWorker.evaluate(
+    (list) =>
+      chrome.storage.local.set({
+        state: { schemaVersion: 1, blockList: list, session: null },
+      }),
+    blockList,
+  );
+  const page = await context.newPage();
+  await page.goto(`chrome-extension://${extensionId}/popup/popup.html`);
+  await expect(page.locator("#site-list li")).toHaveCount(blockList.length);
+  return page;
+}
+
+test("S4.3: adding a duplicate shows an error and keeps the list", async ({
+  context,
+  extensionId,
+  serviceWorker,
+}) => {
+  const page = await openPopup({ context, extensionId, serviceWorker }, [
+    "instagram.com",
+  ]);
+  await page.getByLabel("Site to block").fill("WWW.instagram.com");
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(page.getByRole("alert")).toHaveText(/already on your list/);
+  await expect(page.locator("#site-list .site-name")).toHaveText([
+    "instagram.com",
+  ]);
+  await expect(page.getByLabel("Site to block")).toHaveValue(
+    "WWW.instagram.com",
+  ); // kept so it can be fixed
+});
+
+test("#8: a double click on Add adds the site once and shows no error", async ({
+  context,
+  extensionId,
+  serviceWorker,
+}) => {
+  const page = await openPopup({ context, extensionId, serviceWorker }, []);
+  await page.getByLabel("Site to block").fill("instagram.com");
+  await page.getByRole("button", { name: "Add", exact: true }).dblclick();
+  await expect(page.locator("#site-list .site-name")).toHaveText([
+    "instagram.com",
+  ]);
+  await expectNoErrorAfterReplies(page);
+});
+
+test("#8: a double click on Remove removes the site and shows no error", async ({
+  context,
+  extensionId,
+  serviceWorker,
+}) => {
+  const page = await openPopup({ context, extensionId, serviceWorker }, [
+    "blocked.test",
+    "other.test",
+  ]);
+  await page.getByRole("button", { name: "Remove blocked.test" }).dblclick();
+  await expect(page.locator("#site-list .site-name")).toHaveText([
+    "other.test",
+  ]);
+  await expectNoErrorAfterReplies(page);
+});
+
+test("#8: after a remove, keyboard focus moves to the next Remove button, then to the input", async ({
+  context,
+  extensionId,
+  serviceWorker,
+}) => {
+  const page = await openPopup({ context, extensionId, serviceWorker }, [
+    "blocked.test",
+    "other.test",
+  ]);
+  await page.getByRole("button", { name: "Remove blocked.test" }).click();
+  await expect(
+    page.getByRole("button", { name: "Remove other.test" }),
+  ).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#site-list li")).toHaveCount(0);
+  await expect(page.getByLabel("Site to block")).toBeFocused();
+});
+
+test("#8: the error is announced from an always-present alert and tied to the input", async ({
+  context,
+  extensionId,
+  serviceWorker,
+}) => {
+  const page = await openPopup({ context, extensionId, serviceWorker }, []);
+  const input = page.getByLabel("Site to block");
+  // The live region exists (empty) before anything goes wrong, so screen readers pick up changes.
+  await expect(page.getByRole("alert")).toBeAttached();
+  await expect(page.getByRole("alert")).toBeEmpty();
+  await expect(input).not.toHaveAttribute("aria-invalid", "true");
+
+  await input.fill("hello");
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(page.getByRole("alert")).toHaveText(/Enter a website/);
+  await expect(input).toHaveAttribute("aria-invalid", "true");
+  await expect(input).toHaveAttribute("aria-describedby", "error");
+
+  await input.fill("instagram.com");
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(page.getByRole("alert")).toBeEmpty();
+  await expect(input).not.toHaveAttribute("aria-invalid", "true");
 });

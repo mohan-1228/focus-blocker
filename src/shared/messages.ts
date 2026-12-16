@@ -2,18 +2,9 @@
 // check: TypeScript types disappear at runtime, so every incoming message is validated here.
 import type { State } from "../core/state";
 
-export type ErrorCode =
-  | "SESSION_ACTIVE"
-  | "INVALID_DURATION"
-  | "EMPTY_LIST"
-  | "BLOCKING_FAILED"
-  | "START_FAILED"
-  | "INVALID_DOMAIN"
-  | "DUPLICATE_DOMAIN"
-  | "LIST_FULL"
-  | "NOT_FOUND"
-  | "INVALID_COMMAND"
-  | "INTERNAL_ERROR";
+import type { ErrorCode } from "../core/errors";
+
+export type { ErrorCode };
 
 /** Commands carry the raw text the user typed; the core validates the content. */
 export type Command =
