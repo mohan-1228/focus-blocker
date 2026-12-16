@@ -5,6 +5,51 @@ Newest at the top. One entry per decision.
 
 ---
 
+## 2026-12-16: One end-of-session path with a 2-minute notify window
+
+**Context:** Code review found a race: when the `session-end` alarm woke a suspended worker, the top-level `reconcile` cleared the expired session silently first, so the alarm handler found nothing and the S6 notification never fired in normal use.
+
+**Decision:** A single end-of-session path (pure `settle()`) is the only code that ends a session. Every queued task settles first (expired → `endSession`). It notifies only if `now − endsAt ≤ 2 minutes`.
+
+**Why:**
+
+- Whichever task runs first ends the session; order no longer matters.
+- Deterministic and unit-testable with the injected `Clock`.
+- Keeps Q7: a session that ended long ago while Chrome was closed still ends silently.
+
+**Alternatives considered:**
+
+- `reconcile` skips expired sessions while the alarm is pending: alarms may not survive restarts, so more edge cases.
+
+**Consequences:** If Chrome reopens within 2 minutes of `endsAt`, the notification still shows (acceptable). A laptop that sleeps past `endsAt` and wakes more than 2 minutes later also gets no notification (treated like "Chrome was closed"; accepted). Implemented as a pure `settle(state, now)` in core whose plan removes the block first, so an interrupted end is retried, never left half-done.
+
+---
+
+## 2026-12-16: Design grilling: M1 decisions Q1–Q16
+
+All accepted as recommended. `docs/architecture.md` references these as `Qn`.
+
+| Q   | Decision                                                                                        |
+| --- | ----------------------------------------------------------------------------------------------- |
+| Q1  | Pure core `decide()` returns effects as data; service worker is the single writer               |
+| Q2  | M1 uses DNR `block` (Chrome's error page); friendly page deferred to S7 (needs host perms)      |
+| Q3  | Request `tabs` to find already-open listed tabs                                                 |
+| Q4  | Accept the clock-change loophole (entry below)                                                  |
+| Q5  | Playwright e2e runs in CI on every PR                                                           |
+| Q6  | Block `main_frame` + `sub_frame` only                                                           |
+| Q7  | Session that ended while Chrome was closed ends silently (refined by the 2-minute window above) |
+| Q8  | Countdown always `mm:ss`, minutes unbounded (`240:00`)                                          |
+| Q9  | Typed `Result` with stable error codes                                                          |
+| Q10 | Domain normalization rules (strip scheme/path/port/leading `www.`; reject IP, single-label)     |
+| Q11 | Starting with an empty list is rejected (`EMPTY_LIST`)                                          |
+| Q12 | Time via injected `Clock`; coverage ≥80% on core + background (later + shared)                  |
+| Q13 | One serial queue for commands, alarms and reconcile                                             |
+| Q14 | Versioned state + validating loader with safe default                                           |
+| Q15 | Custom duration: whole minutes only, after trimming                                             |
+| Q16 | Spikes produce kept code (issues 1–2); alarm spike folded into S5                               |
+
+---
+
 ## 2026-12-16: Functional core, worker as single writer, DNR block rule
 
 **Context:** M1 must block listed sites before render, make cheating impossible from the UI (S3), survive MV3 worker suspension and browser restarts, and be test-driven. Full design: `docs/architecture.md`.
@@ -49,7 +94,7 @@ Newest at the top. One entry per decision.
 
 - Monotonic `performance.now()`: resets when the worker restarts, so it can't survive restarts (S5).
 
-**Consequences:** Listed in `architecture.md` §12. Candidate M3 hardening: server time from the AWS backend.
+**Consequences:** Listed in `architecture.md` §12. Moving the clock backward only extends a session (harmless). Candidate M3 hardening: server time from the AWS backend.
 
 ---
 
