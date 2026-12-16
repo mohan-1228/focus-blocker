@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import {
   MAX_DOMAINS,
+  MAX_SCAN,
   defaultState,
   parseStoredState,
 } from "../../src/core/state";
@@ -55,6 +56,20 @@ describe("parseStoredState", () => {
     expect(result.state.blockList).toEqual(["facebook.com", "instagram.com"]);
     expect(result.droppedDomains).toBe(4);
     expect(result.corrupt).toBe(false);
+  });
+
+  it(`D10: stops scanning after ${MAX_SCAN} stored entries, so a huge corrupt list stays cheap`, () => {
+    const blockList = [
+      ...Array.from({ length: MAX_SCAN }, () => "not a domain"),
+      "late.com",
+    ];
+    const result = parseStoredState({
+      schemaVersion: 1,
+      blockList,
+      session: null,
+    });
+    expect(result.state.blockList).toEqual([]); // "late.com" is past the scan limit
+    expect(result.droppedDomains).toBe(MAX_SCAN + 1);
   });
 
   it(`D10: keeps at most ${MAX_DOMAINS} domains`, () => {

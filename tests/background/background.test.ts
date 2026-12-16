@@ -1,5 +1,5 @@
 // The worker's message handling, with fake storage and logging (architecture §1, §4 trust boundary).
-import { beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { createBackground } from "../../src/background/background";
 import { FakeLog } from "../fakes/log";
 import { FakeStorage } from "../fakes/storage";
@@ -23,10 +23,6 @@ function setup(raw?: unknown) {
 }
 
 describe("background: getState", () => {
-  beforeEach(() => {
-    setup();
-  });
-
   it("#7: answers getState from the popup with the default state when storage is empty", async () => {
     const bg = setup();
     expect(await bg.handleMessage({ type: "getState" }, POPUP)).toEqual({
@@ -81,6 +77,33 @@ describe("background: getState", () => {
     );
     expect(log.text()).not.toContain("secret-diary");
     expect(log.text()).not.toContain("FACEBOOK");
+  });
+});
+
+describe("background: commands not built yet", () => {
+  // Placeholder pinned on purpose: replace with real behavior in #8 (addSite, removeSite) and #9 (startSession).
+  it("#7: answers addSite, removeSite and startSession with INTERNAL_ERROR and changes nothing", async () => {
+    const stored = {
+      schemaVersion: 1,
+      blockList: ["facebook.com"],
+      session: null,
+    };
+    const bg = setup(stored);
+    for (const message of [
+      { type: "addSite", input: "instagram.com" },
+      { type: "removeSite", domain: "facebook.com" },
+      { type: "startSession", minutes: "25" },
+    ]) {
+      expect(
+        await bg.handleMessage(message, POPUP),
+        message.type,
+      ).toMatchObject({
+        ok: false,
+        error: { code: "INTERNAL_ERROR" },
+      });
+    }
+    expect(storage.saves).toBe(0);
+    expect(storage.raw).toEqual(stored);
   });
 });
 

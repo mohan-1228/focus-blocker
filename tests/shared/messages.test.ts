@@ -47,6 +47,17 @@ describe("parseCommand", () => {
     }
   });
 
+  it("D4: rejects inherited property names as types (no prototype lookups)", () => {
+    for (const type of [
+      "toString",
+      "constructor",
+      "__proto__",
+      "hasOwnProperty",
+    ]) {
+      expect(parseCommand({ type }), String(type)).toBeNull();
+    }
+  });
+
   it("D4: rejects missing or wrongly typed fields", () => {
     expect(parseCommand({ type: "startSession" })).toBeNull();
     expect(parseCommand({ type: "startSession", minutes: 25 })).toBeNull();

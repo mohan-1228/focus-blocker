@@ -4,6 +4,8 @@ import { normalizeDomain } from "./domain";
 export const SCHEMA_VERSION = 1;
 /** Block-list cap: keeps the single DNR rule well inside Chrome's limits (architecture §4). */
 export const MAX_DOMAINS = 500;
+/** Most stored entries the loader looks at, so a huge corrupt list stays cheap to load. */
+export const MAX_SCAN = MAX_DOMAINS * 4;
 
 export type Session = { startedAt: number; endsAt: number };
 
@@ -61,10 +63,11 @@ export function parseStoredState(raw: unknown): LoadedState {
     };
   }
 
-  // A Set keeps duplicate checks fast, and scanning stops at the cap, so a huge corrupt list
-  // can't make every load slow. Everything not kept counts as dropped.
+  // A Set keeps duplicate checks fast. Scanning stops at MAX_DOMAINS kept or MAX_SCAN looked at,
+  // whichever comes first, so even a huge list of invalid entries stays cheap. Everything not kept
+  // counts as dropped.
   const kept = new Set<string>();
-  for (const entry of raw.blockList) {
+  for (const entry of raw.blockList.slice(0, MAX_SCAN)) {
     if (kept.size >= MAX_DOMAINS) break;
     const domain = typeof entry === "string" ? normalizeDomain(entry) : null;
     if (domain !== null) kept.add(domain);

@@ -14,8 +14,10 @@ describe("createQueue", () => {
     const queue = createQueue();
     const events: string[] = [];
     const first = deferred();
+    const aStarted = deferred();
     const a = queue.run(async () => {
       events.push("a:start");
+      aStarted.resolve();
       await first.promise;
       events.push("a:end");
       return "a";
@@ -24,7 +26,9 @@ describe("createQueue", () => {
       events.push("b:start");
       return "b";
     });
-    await Promise.resolve();
+    await aStarted.promise;
+    // Let every pending microtask run: if the queue were parallel, b would have started by now.
+    await new Promise((done) => setTimeout(done, 0));
     expect(events).toEqual(["a:start"]); // b waits while a is still running
     first.resolve();
     expect(await a).toBe("a");

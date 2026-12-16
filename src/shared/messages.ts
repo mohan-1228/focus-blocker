@@ -29,30 +29,40 @@ export type Result =
 /** Longest accepted text field, so oversized input never reaches the core. */
 export const MAX_FIELD_LENGTH = 300;
 
-/** The one text field each command carries (null: none). */
-const FIELD = {
-  getState: null,
-  startSession: "minutes",
-  addSite: "input",
-  removeSite: "domain",
-} as const satisfies Record<Command["type"], string | null>;
-
-const isCommandType = (value: unknown): value is Command["type"] =>
-  typeof value === "string" && Object.hasOwn(FIELD, value);
-
 /** Returns the command if `raw` has a known shape (extra fields dropped), otherwise null. */
 export function parseCommand(raw: unknown): Command | null {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw))
     return null;
   const message = raw as Record<string, unknown>;
-  const type = message.type;
-  if (!isCommandType(type)) return null;
 
-  const field = FIELD[type];
-  if (field === null) return { type } as Command;
-  const value = message[field];
-  if (typeof value !== "string" || value.length > MAX_FIELD_LENGTH) return null;
-  return { type, [field]: value } as Command;
+  /** The message's own string field, if present and not too long (inherited fields are ignored). */
+  const text = (name: string): string | null => {
+    const value = Object.hasOwn(message, name) ? message[name] : undefined;
+    return typeof value === "string" && value.length <= MAX_FIELD_LENGTH
+      ? value
+      : null;
+  };
+
+  // Each case builds its command explicitly, so the compiler checks every field name.
+  // Unknown types, including inherited names like "toString", fall through to null.
+  switch (message.type) {
+    case "getState":
+      return { type: "getState" };
+    case "startSession": {
+      const minutes = text("minutes");
+      return minutes === null ? null : { type: "startSession", minutes };
+    }
+    case "addSite": {
+      const input = text("input");
+      return input === null ? null : { type: "addSite", input };
+    }
+    case "removeSite": {
+      const domain = text("domain");
+      return domain === null ? null : { type: "removeSite", domain };
+    }
+    default:
+      return null;
+  }
 }
 
 export function errorResult(code: ErrorCode, message: string): Result {

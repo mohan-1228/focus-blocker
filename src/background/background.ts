@@ -8,6 +8,7 @@ import {
   type Command,
   type Result,
 } from "../shared/messages";
+import { errorType } from "../shared/errors";
 import { createQueue } from "./queue";
 
 export interface Logger {
@@ -92,7 +93,7 @@ export function createBackground(deps: BackgroundDeps) {
         .catch((error: unknown) => {
           // Log the error's type only: its message could contain a domain the user typed.
           log.error("Unexpected error while handling a command", {
-            error: error instanceof Error ? error.name : typeof error,
+            error: errorType(error),
           });
           return errorResult(
             "INTERNAL_ERROR",

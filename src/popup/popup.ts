@@ -1,4 +1,5 @@
 // Popup entry: asks the worker for state and renders the view-model. DOM glue only; the logic is in view.ts.
+import { errorType } from "../shared/errors";
 import { view, type PopupView } from "./view";
 
 function byId(id: string): HTMLElement {
@@ -29,7 +30,7 @@ async function main(): Promise<void> {
   try {
     reply = await chrome.runtime.sendMessage({ type: "getState" });
   } catch (error) {
-    console.error("Focus Blocker: no answer from the worker", error);
+    console.error("Focus Blocker: no answer from the worker", errorType(error));
   }
   render(view(reply)); // view() treats a missing or malformed reply as "no answer"
 }

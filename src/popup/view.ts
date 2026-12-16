@@ -27,7 +27,10 @@ export function view(reply: unknown): PopupView {
   };
 }
 
-/** True if `reply` has the shape of a worker Result (a malformed reply is treated as no answer). */
+/**
+ * True if `reply` has the shape of a worker Result (a malformed reply is treated as no answer).
+ * Deliberately partial: it checks only the fields the popup reads. The worker is the validator.
+ */
 function isResult(reply: unknown): reply is Result {
   if (typeof reply !== "object" || reply === null) return false;
   const candidate = reply as {
