@@ -11,6 +11,9 @@ export class FakeStorage implements StoragePort {
 
   private held: Promise<void> | null = null;
 
+  /** If given, every save() also records "save" here, for cross-adapter order checks. */
+  calls: string[] | null = null;
+
   constructor(public raw: unknown = undefined) {}
 
   /** Makes every load() wait until the returned release function is called. */
@@ -36,6 +39,7 @@ export class FakeStorage implements StoragePort {
 
   async save(state: unknown): Promise<void> {
     this.saves++;
+    this.calls?.push("save");
     if (this.failNextSave) {
       const error = this.failNextSave;
       this.failNextSave = null;

@@ -4,8 +4,11 @@ import { describe, expect, it } from "vitest";
 import {
   EMPTY_TEXT,
   NO_ANSWER_TEXT,
+  SESSION_TEXT,
   applyReply,
   initialModel,
+  replyErrorCode,
+  sessionText,
   view,
 } from "../../src/popup/view";
 import type { ErrorCode } from "../../src/shared/messages";
@@ -102,6 +105,59 @@ describe("popup model", () => {
         view(applyReply(initialModel, reply)).errorText,
         JSON.stringify(reply),
       ).toBe(NO_ANSWER_TEXT);
+    }
+  });
+});
+
+describe("popup: starting a session (S1)", () => {
+  const running = {
+    ok: true as const,
+    state: {
+      schemaVersion: 1 as const,
+      blockList: ["facebook.com"],
+      session: { startedAt: 1, endsAt: 2 },
+    },
+  };
+
+  it("S1.1: says a session is running once the worker reports one", () => {
+    expect(sessionText(applyReply(initialModel, running))).toBe(SESSION_TEXT);
+  });
+
+  it("S1.1: says nothing about a session when none is running or before the first answer", () => {
+    expect(sessionText(initialModel)).toBeNull();
+    expect(
+      sessionText(applyReply(initialModel, ok(["facebook.com"]))),
+    ).toBeNull();
+  });
+
+  it("S1.2 / D1: shows the worker's INVALID_DURATION and EMPTY_LIST messages and keeps the list", () => {
+    const listed = applyReply(initialModel, ok(["facebook.com"]));
+    for (const code of ["INVALID_DURATION", "EMPTY_LIST"] as const) {
+      const shown = view(
+        applyReply(listed, failed(code, `message for ${code}`)),
+      );
+      expect(shown.errorText).toBe(`message for ${code}`);
+      expect(shown.sites).toEqual(["facebook.com"]);
+    }
+  });
+});
+
+describe("popup: which field a failure is about", () => {
+  it("S1.2 / D1: reads the error code from a rejection, so only INVALID_DURATION marks the minutes field", () => {
+    expect(replyErrorCode(failed("INVALID_DURATION", "m"))).toBe(
+      "INVALID_DURATION",
+    );
+    expect(replyErrorCode(failed("EMPTY_LIST", "m"))).toBe("EMPTY_LIST");
+  });
+
+  it("#9: has no code for a success or a missing/malformed reply", () => {
+    for (const reply of [
+      ok(["facebook.com"]),
+      undefined,
+      null,
+      { ok: false },
+    ]) {
+      expect(replyErrorCode(reply), JSON.stringify(reply)).toBeNull();
     }
   });
 });

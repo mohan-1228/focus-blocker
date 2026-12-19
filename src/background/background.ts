@@ -1,6 +1,8 @@
 // The worker's logic, with Chrome APIs injected (architecture §1). service-worker.ts wires the real
 // adapters; tests pass fakes.
+import type { AlarmsPort } from "../adapters/alarms";
 import type { Clock } from "../adapters/clock";
+import type { RulesPort } from "../adapters/rules";
 import type { StoragePort } from "../adapters/storage";
 import { decide, type Effect } from "../core/decide";
 import { parseStoredState, type State } from "../core/state";
@@ -23,6 +25,8 @@ export type Sender = { id?: string | undefined; url?: string | undefined };
 
 export type BackgroundDeps = {
   storage: StoragePort;
+  rules: RulesPort;
+  alarms: AlarmsPort;
   log: Logger;
   clock: Clock;
   /** chrome.runtime.id */
@@ -32,7 +36,7 @@ export type BackgroundDeps = {
 };
 
 export function createBackground(deps: BackgroundDeps) {
-  const { storage, log, clock } = deps;
+  const { storage, rules, alarms, log, clock } = deps;
   const queue = createQueue();
 
   /** True only for this extension's popup page (exact URL, ignoring query and fragment). */
@@ -67,23 +71,28 @@ export function createBackground(deps: BackgroundDeps) {
   async function runPlan(plan: Effect[]): Promise<void> {
     for (const effect of plan) {
       switch (effect.type) {
+        case "setBlockRule":
+          await rules.setBlockRule(effect.domains);
+          break;
+        case "createSessionEnd":
+          await alarms.createSessionEnd(effect.when);
+          break;
         case "save":
           await storage.save(effect.state);
           break;
         default: {
           // The compiler errors here if a new Effect type isn't handled.
-          const unhandled: never = effect.type;
-          throw new Error(`Unhandled effect: ${String(unhandled)}`);
+          const unhandled: never = effect;
+          throw new Error(
+            `Unhandled effect: ${(unhandled as { type: string }).type}`,
+          );
         }
       }
     }
   }
 
   async function execute(command: Command): Promise<Result> {
-    if (command.type === "startSession") {
-      // TODO(#9): replace with the real startSession decision and plan.
-      return errorResult("INTERNAL_ERROR", "Not available yet.");
-    }
+    // A failed step throws and becomes INTERNAL_ERROR; per-step rollback for startSession is #10.
     const decision = decide(await loadState(), command, clock.now());
     if (!decision.ok) return { ok: false, error: decision.error };
     await runPlan(decision.plan);
