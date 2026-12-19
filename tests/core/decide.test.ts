@@ -1,12 +1,13 @@
 // decide(): the pure core rules for each command (architecture §1, §4). It returns the new state
 // plus a plan of self-contained effects as data, or a validation error. It never does I/O.
 import { describe, expect, expectTypeOf, it } from "vitest";
-import { decide, type ListCommand } from "../../src/core/decide";
+import { decide, type CoreCommand } from "../../src/core/decide";
 import type { Command } from "../../src/shared/messages";
 import { MAX_DOMAINS, type State } from "../../src/core/state";
 
-/** Fixed time for every decision; sessions (#9) use it, list commands ignore it. */
+/** Fixed time for every decision; startSession uses it, list commands ignore it. */
 const NOW = 1_800_000_000_000;
+const MINUTE = 60_000;
 const state = (blockList: string[]): State => ({
   schemaVersion: 1,
   blockList,
@@ -145,11 +146,93 @@ describe("decide: getState", () => {
   });
 });
 
+describe("decide: startSession", () => {
+  it("S1.1: starts a session ending after the minutes and plans rule → save → alarm, in that order", () => {
+    const current = state(["facebook.com", "instagram.com"]);
+    const result = decide(
+      current,
+      { type: "startSession", minutes: "25" },
+      NOW,
+    );
+    const session = { startedAt: NOW, endsAt: NOW + 25 * MINUTE };
+    const next = { ...current, session };
+    expect(result).toEqual({
+      ok: true,
+      state: next,
+      plan: [
+        { type: "setBlockRule", domains: ["facebook.com", "instagram.com"] },
+        { type: "save", state: next },
+        { type: "createSessionEnd", when: session.endsAt },
+      ],
+    });
+  });
+
+  it("S1.1: accepts every preset and a custom value up to 240", () => {
+    for (const minutes of [25, 50, 90, 5, 240]) {
+      const result = decide(
+        state(["facebook.com"]),
+        { type: "startSession", minutes: String(minutes) },
+        NOW,
+      );
+      expect(result, String(minutes)).toMatchObject({
+        ok: true,
+        state: { session: { startedAt: NOW, endsAt: NOW + minutes * MINUTE } },
+      });
+    }
+  });
+
+  it("S1.2: rejects 0, 4, 241 and non-numeric text with INVALID_DURATION and a message", () => {
+    for (const minutes of ["0", "4", "241", "abc", ""]) {
+      const result = decide(
+        state(["facebook.com"]),
+        { type: "startSession", minutes },
+        NOW,
+      );
+      expect(result, JSON.stringify(minutes)).toMatchObject({
+        ok: false,
+        error: { code: "INVALID_DURATION" },
+      });
+      expect(result.ok || result.error.message.length > 0).toBe(true);
+    }
+  });
+
+  it("D15: rejects 25.5 and 1e2 with INVALID_DURATION", () => {
+    for (const minutes of ["25.5", "1e2"]) {
+      expect(
+        decide(state(["facebook.com"]), { type: "startSession", minutes }, NOW),
+      ).toMatchObject({ ok: false, error: { code: "INVALID_DURATION" } });
+    }
+  });
+
+  it("D1: rejects starting with an empty block list with EMPTY_LIST", () => {
+    expect(
+      decide(state([]), { type: "startSession", minutes: "25" }, NOW),
+    ).toMatchObject({
+      ok: false,
+      error: { code: "EMPTY_LIST" },
+    });
+  });
+
+  it("§4: precedence: invalid minutes on an empty list is INVALID_DURATION", () => {
+    expect(
+      decide(state([]), { type: "startSession", minutes: "4" }, NOW),
+    ).toMatchObject({
+      ok: false,
+      error: { code: "INVALID_DURATION" },
+    });
+  });
+
+  it("#9: never changes the state it was given", () => {
+    const current = state(["facebook.com"]);
+    const before = structuredClone(current);
+    decide(current, { type: "startSession", minutes: "25" }, NOW);
+    expect(current).toEqual(before);
+  });
+});
+
 describe("decide: command types", () => {
-  it("#8: the core's ListCommand matches the shared Command for the list commands", () => {
+  it("#9: the core's CoreCommand matches the shared Command exactly", () => {
     // Checked by `pnpm typecheck`: if either type changes alone, this line stops compiling.
-    expectTypeOf<ListCommand>().toEqualTypeOf<
-      Extract<Command, { type: "getState" | "addSite" | "removeSite" }>
-    >();
+    expectTypeOf<CoreCommand>().toEqualTypeOf<Command>();
   });
 });

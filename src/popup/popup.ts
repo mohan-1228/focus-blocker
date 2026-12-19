@@ -1,7 +1,14 @@
 // Popup entry: sends commands to the worker and renders the model. DOM glue only; the logic is in view.ts.
 import { errorType } from "../shared/errors";
-import type { Command } from "../shared/messages";
-import { applyReply, initialModel, view, type PopupModel } from "./view";
+import type { Command, ErrorCode } from "../shared/messages";
+import {
+  applyReply,
+  initialModel,
+  replyErrorCode,
+  sessionText,
+  view,
+  type PopupModel,
+} from "./view";
 
 let model: PopupModel = initialModel;
 /** True while a command is in flight; further clicks are ignored so a double click acts once. */
@@ -22,17 +29,16 @@ function showText(element: HTMLElement, text: string | null): void {
 
 /**
  * Updates the always-present alert. It is cleared first and filled a moment later, so screen
- * readers announce the message even when it repeats.
+ * readers announce the message even when it repeats. Both fields lose aria-invalid here; the
+ * caller marks the one the new error is about, so a stale mark never outlives its error.
  */
 function showError(text: string | null): void {
   const alert = byId("error");
-  const input = byId("site-input");
   const token = ++alertToken;
   alert.textContent = "";
-  if (text === null) {
-    input.removeAttribute("aria-invalid");
-    return;
-  }
+  for (const id of ["site-input", "minutes-input"])
+    byId(id).removeAttribute("aria-invalid");
+  if (text === null) return;
   setTimeout(() => {
     if (token === alertToken) alert.textContent = text;
   }, 50);
@@ -49,7 +55,7 @@ function siteItem(site: string, index: number): HTMLLIElement {
   remove.setAttribute("aria-label", `Remove ${site}`);
   remove.addEventListener("click", () => {
     void send({ type: "removeSite", domain: site }).then((outcome) => {
-      if (outcome !== "ignored") focusAfterRemove(index);
+      if (outcome.status !== "ignored") focusAfterRemove(index);
     });
   });
   item.append(name, remove);
@@ -68,14 +74,19 @@ function render(): void {
   const shown = view(model);
   byId("site-list").replaceChildren(...shown.sites.map(siteItem));
   showText(byId("empty"), shown.emptyText);
+  showText(byId("session"), sessionText(model));
   showError(shown.errorText);
 }
 
-type Outcome = "ok" | "failed" | "ignored";
+type Outcome = {
+  status: "ok" | "failed" | "ignored";
+  /** The rejection's code; null on success, when ignored, or when there was no valid reply. */
+  code: ErrorCode | null;
+};
 
 /** Sends a command, folds the reply into the model and re-renders. Ignored while another is in flight. */
 async function send(command: Command): Promise<Outcome> {
-  if (busy) return "ignored";
+  if (busy) return { status: "ignored", code: null };
   busy = true;
   try {
     let reply: unknown;
@@ -89,7 +100,10 @@ async function send(command: Command): Promise<Outcome> {
     }
     model = applyReply(model, reply);
     render();
-    return model.errorText === null ? "ok" : "failed";
+    return {
+      status: model.errorText === null ? "ok" : "failed",
+      code: replyErrorCode(reply),
+    };
   } finally {
     busy = false;
   }
@@ -100,10 +114,28 @@ byId<HTMLFormElement>("add-form").addEventListener("submit", (event) => {
   const input = byId<HTMLInputElement>("site-input");
   const sent = input.value;
   void send({ type: "addSite", input: sent }).then((outcome) => {
-    if (outcome === "ignored") return;
-    if (outcome === "failed") input.setAttribute("aria-invalid", "true");
+    if (outcome.status === "ignored") return;
+    if (outcome.status === "failed") input.setAttribute("aria-invalid", "true");
     // Keep anything typed while the request was in flight.
     else if (input.value === sent) input.value = "";
+  });
+});
+
+for (const button of byId("presets").querySelectorAll<HTMLButtonElement>(
+  "button[data-minutes]",
+)) {
+  button.addEventListener("click", () => {
+    void send({ type: "startSession", minutes: button.dataset.minutes ?? "" });
+  });
+}
+
+byId<HTMLFormElement>("start-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const input = byId<HTMLInputElement>("minutes-input");
+  void send({ type: "startSession", minutes: input.value }).then((outcome) => {
+    // Only a bad duration is about this field; EMPTY_LIST is about the block list.
+    if (outcome.code === "INVALID_DURATION")
+      input.setAttribute("aria-invalid", "true");
   });
 });
 

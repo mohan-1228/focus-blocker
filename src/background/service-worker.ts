@@ -1,11 +1,15 @@
 // MV3 service worker entry: wires the real Chrome adapters into createBackground.
+import { chromeAlarms } from "../adapters/alarms";
 import { systemClock } from "../adapters/clock";
+import { chromeRules } from "../adapters/rules";
 import { chromeStorage } from "../adapters/storage";
 import { createBackground } from "./background";
 import { createMessageListener } from "./listener";
 
 const background = createBackground({
   storage: chromeStorage,
+  rules: chromeRules,
+  alarms: chromeAlarms,
   log: console,
   clock: systemClock,
   extensionId: chrome.runtime.id,

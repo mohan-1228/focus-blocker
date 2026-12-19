@@ -1,6 +1,6 @@
 // The popup's model and view (architecture §2): pure, so popup.ts only renders and sends commands.
 import type { State } from "../core/state";
-import type { Result } from "../shared/messages";
+import type { ErrorCode, Result } from "../shared/messages";
 
 /** What the popup remembers between replies. */
 export type PopupModel = {
@@ -19,6 +19,7 @@ export type PopupView = {
 };
 
 export const EMPTY_TEXT = "No sites on your block list yet.";
+export const SESSION_TEXT = "A study session is running.";
 export const NO_ANSWER_TEXT =
   "Couldn't reach Focus Blocker. Close and reopen the popup.";
 
@@ -43,6 +44,16 @@ export function view(model: PopupModel): PopupView {
     emptyText: model.state !== null && sites.length === 0 ? EMPTY_TEXT : null,
     errorText: model.errorText,
   };
+}
+
+/** The error code of a rejection, or null for a success or a missing/malformed reply. */
+export function replyErrorCode(reply: unknown): ErrorCode | null {
+  return isResult(reply) && !reply.ok ? reply.error.code : null;
+}
+
+/** What to say about the session: SESSION_TEXT while one is stored, otherwise null (hidden). */
+export function sessionText(model: PopupModel): string | null {
+  return model.state?.session ? SESSION_TEXT : null;
 }
 
 /**

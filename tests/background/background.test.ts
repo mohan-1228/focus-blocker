@@ -1,6 +1,7 @@
 // The worker's message handling, with fake storage and logging (architecture §1, §4 trust boundary).
 import { describe, expect, it } from "vitest";
 import { createBackground } from "../../src/background/background";
+import { FakeAlarms, FakeRules } from "../fakes/chrome";
 import { FakeLog } from "../fakes/log";
 import { FakeStorage } from "../fakes/storage";
 
@@ -8,15 +9,26 @@ const EXTENSION_ID = "abcdefghijklmnopabcdefghijklmnop";
 const POPUP_URL = `chrome-extension://${EXTENSION_ID}/popup/popup.html`;
 const POPUP = { id: EXTENSION_ID, url: POPUP_URL };
 const NOW = 1_800_000_000_000;
+const MINUTE = 60_000;
 
 let storage: FakeStorage;
 let log: FakeLog;
+let rules: FakeRules;
+let alarms: FakeAlarms;
+/** Every adapter call, in order, across storage, rules and alarms. */
+let calls: string[];
 
 function setup(raw?: unknown) {
+  calls = [];
   storage = new FakeStorage(raw);
+  storage.calls = calls;
   log = new FakeLog();
+  rules = new FakeRules(calls);
+  alarms = new FakeAlarms(calls);
   return createBackground({
     storage,
+    rules,
+    alarms,
     log,
     clock: { now: () => NOW },
     extensionId: EXTENSION_ID,
@@ -82,20 +94,46 @@ describe("background: getState", () => {
   });
 });
 
-describe("background: commands not built yet", () => {
-  // Placeholder pinned on purpose: replace with real behavior in #9 (startSession).
-  it("#7: answers startSession with INTERNAL_ERROR and changes nothing", async () => {
-    const stored = {
-      schemaVersion: 1,
-      blockList: ["facebook.com"],
-      session: null,
-    };
-    const bg = setup(stored);
+describe("background: starting a session (S1)", () => {
+  const listed = {
+    schemaVersion: 1,
+    blockList: ["facebook.com"],
+    session: null,
+  };
+
+  it("S1.1: installs the block rule, then saves the session, then creates the end alarm", async () => {
+    const bg = setup(listed);
+    const session = { startedAt: NOW, endsAt: NOW + 25 * MINUTE };
     expect(
       await bg.handleMessage({ type: "startSession", minutes: "25" }, POPUP),
-    ).toMatchObject({ ok: false, error: { code: "INTERNAL_ERROR" } });
-    expect(storage.saves).toBe(0);
-    expect(storage.raw).toEqual(stored);
+    ).toEqual({ ok: true, state: { ...listed, session } });
+    expect(calls).toEqual(["setBlockRule", "save", "createSessionEnd"]);
+    expect(rules.domains).toEqual(["facebook.com"]);
+    expect(storage.raw).toEqual({ ...listed, session });
+    expect(alarms.sessionEnd).toBe(session.endsAt);
+  });
+
+  it("S1.1: a custom 240-minute session ends 240 minutes from now", async () => {
+    const bg = setup(listed);
+    await bg.handleMessage({ type: "startSession", minutes: "240" }, POPUP);
+    expect(alarms.sessionEnd).toBe(NOW + 240 * MINUTE);
+  });
+
+  it("S1.2: invalid minutes start nothing: no rule, no save, no alarm", async () => {
+    const bg = setup(listed);
+    expect(
+      await bg.handleMessage({ type: "startSession", minutes: "241" }, POPUP),
+    ).toMatchObject({ ok: false, error: { code: "INVALID_DURATION" } });
+    expect(calls).toEqual([]);
+    expect(storage.raw).toEqual(listed);
+  });
+
+  it("D1: an empty block list starts nothing", async () => {
+    const bg = setup();
+    expect(
+      await bg.handleMessage({ type: "startSession", minutes: "25" }, POPUP),
+    ).toMatchObject({ ok: false, error: { code: "EMPTY_LIST" } });
+    expect(calls).toEqual([]);
   });
 });
 

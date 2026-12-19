@@ -2,24 +2,29 @@
 // plan of effects as data, or a validation error. It never does I/O; the worker runs the plan.
 import type { CoreError, ErrorCode } from "./errors";
 import { normalizeDomain } from "./domain";
+import { MAX_MINUTES, MIN_MINUTES, parseDuration, sessionFor } from "./session";
 import { MAX_DOMAINS, type State } from "./state";
 
 /**
- * One step for the worker to run, carrying all the data it needs. Sessions add more effect types
- * (#9–#13: set/remove the block rule, alarms, tab reloads, notify). Rollback of a failed plan is
- * the shell's job: it undoes the effects it already ran (architecture §4).
+ * One step for the worker to run, carrying all the data it needs. Later issues add more effect
+ * types (#11–#14: tab reloads, removing the rule and alarm, notify). Rollback of a failed plan is
+ * the shell's job: it undoes the effects it already ran (architecture §4, #10).
  */
-export type Effect = { type: "save"; state: State };
+export type Effect =
+  | { type: "setBlockRule"; domains: string[] }
+  | { type: "save"; state: State }
+  | { type: "createSessionEnd"; when: number };
 
 export type Decision =
   { ok: true; state: State; plan: Effect[] } | { ok: false; error: CoreError };
 
 /**
  * The commands decided here, defined in the core so it imports nothing from other layers.
- * shared/messages' Command is structurally the same; startSession arrives in #9.
+ * shared/messages' Command is structurally the same (a type test keeps them in step).
  */
-export type ListCommand =
+export type CoreCommand =
   | { type: "getState" }
+  | { type: "startSession"; minutes: string }
   | { type: "addSite"; input: string }
   | { type: "removeSite"; domain: string };
 
@@ -28,15 +33,40 @@ const reject = (code: ErrorCode, message: string): Decision => ({
   error: { code, message },
 });
 
-/** Changes `state` by the list command's rules. `_now` (ms) is for session rules from #9. */
+/** Changes `state` by the command's rules. `now` is wall-clock ms, used to start a session. */
 export function decide(
   state: State,
-  command: ListCommand,
-  _now: number,
+  command: CoreCommand,
+  now: number,
 ): Decision {
   switch (command.type) {
     case "getState":
       return { ok: true, state, plan: [] };
+
+    case "startSession": {
+      // Precedence (§4): INVALID_DURATION → EMPTY_LIST. SESSION_ACTIVE comes first in #12.
+      const minutes = parseDuration(command.minutes);
+      if (minutes === null) {
+        return reject(
+          "INVALID_DURATION",
+          `Enter whole minutes from ${MIN_MINUTES} to ${MAX_MINUTES}.`,
+        );
+      }
+      if (state.blockList.length === 0)
+        return reject("EMPTY_LIST", "Add at least one site first.");
+      const session = sessionFor(now, minutes);
+      const next = { ...state, session };
+      // Block first, so the session never exists without blocking (§4 start order).
+      return {
+        ok: true,
+        state: next,
+        plan: [
+          { type: "setBlockRule", domains: [...state.blockList] },
+          { type: "save", state: next },
+          { type: "createSessionEnd", when: session.endsAt },
+        ],
+      };
+    }
 
     case "addSite": {
       // Precedence (§4): INVALID_DOMAIN → DUPLICATE_DOMAIN → LIST_FULL. SESSION_ACTIVE comes first in #12.
