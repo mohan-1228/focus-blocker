@@ -7,13 +7,15 @@ import { MAX_DOMAINS, type State } from "./state";
 
 /**
  * One step for the worker to run, carrying all the data it needs. Later issues add more effect
- * types (#11–#14: tab reloads, removing the rule and alarm, notify). Rollback of a failed plan is
+ * types (#13–#14: removing the rule and alarm, notify). Rollback of a failed plan is
  * the shell's job: it undoes the effects it already ran (architecture §4, #10).
  */
 export type Effect =
   | { type: "setBlockRule"; domains: string[] }
   | { type: "save"; state: State }
-  | { type: "createSessionEnd"; when: number };
+  | { type: "createSessionEnd"; when: number }
+  /** Best effort: reload open tabs showing a listed site, so the block applies to them now. */
+  | { type: "reloadTabs"; domains: string[] };
 
 export type Decision =
   { ok: true; state: State; plan: Effect[] } | { ok: false; error: CoreError };
@@ -64,6 +66,7 @@ export function decide(
           { type: "setBlockRule", domains: [...state.blockList] },
           { type: "save", state: next },
           { type: "createSessionEnd", when: session.endsAt },
+          { type: "reloadTabs", domains: [...state.blockList] },
         ],
       };
     }

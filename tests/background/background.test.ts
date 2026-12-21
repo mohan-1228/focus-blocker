@@ -1,7 +1,7 @@
 // The worker's message handling, with fake storage and logging (architecture §1, §4 trust boundary).
 import { describe, expect, it } from "vitest";
 import { createBackground } from "../../src/background/background";
-import { FakeAlarms, FakeRules } from "../fakes/chrome";
+import { FakeAlarms, FakeRules, FakeTabs } from "../fakes/chrome";
 import { FakeLog } from "../fakes/log";
 import { FakeStorage } from "../fakes/storage";
 
@@ -15,7 +15,8 @@ let storage: FakeStorage;
 let log: FakeLog;
 let rules: FakeRules;
 let alarms: FakeAlarms;
-/** Every adapter call, in order, across storage, rules and alarms. */
+let tabs: FakeTabs;
+/** Every adapter call, in order, across storage, rules, alarms and tabs. */
 let calls: string[];
 
 function setup(raw?: unknown) {
@@ -25,10 +26,12 @@ function setup(raw?: unknown) {
   log = new FakeLog();
   rules = new FakeRules(calls);
   alarms = new FakeAlarms(calls);
+  tabs = new FakeTabs(calls);
   return createBackground({
     storage,
     rules,
     alarms,
+    tabs,
     log,
     clock: { now: () => NOW },
     extensionId: EXTENSION_ID,
@@ -101,13 +104,18 @@ describe("background: starting a session (S1)", () => {
     session: null,
   };
 
-  it("S1.1: installs the block rule, then saves the session, then creates the end alarm", async () => {
+  it("S1.1 / S2.4: installs the block rule, saves the session, creates the end alarm, then reloads open tabs", async () => {
     const bg = setup(listed);
     const session = { startedAt: NOW, endsAt: NOW + 25 * MINUTE };
     expect(
       await bg.handleMessage({ type: "startSession", minutes: "25" }, POPUP),
     ).toEqual({ ok: true, state: { ...listed, session } });
-    expect(calls).toEqual(["setBlockRule", "save", "createSessionEnd"]);
+    expect(calls).toEqual([
+      "setBlockRule",
+      "save",
+      "createSessionEnd",
+      "listTabs",
+    ]);
     expect(rules.domains).toEqual(["facebook.com"]);
     expect(storage.raw).toEqual({ ...listed, session });
     expect(alarms.sessionEnd).toBe(session.endsAt);
@@ -467,5 +475,97 @@ describe("background: a failed start leaves nothing behind (#10)", () => {
     expect(await bg.handleMessage(start, POPUP)).toMatchObject({ ok: true });
     expect(rules.domains).toEqual(["private-diary.com"]);
     expect(alarms.sessionEnd).toBe(NOW + 25 * MINUTE);
+  });
+});
+
+describe("background: tabs already open when a session starts (S2.4)", () => {
+  const stored = {
+    schemaVersion: 1,
+    blockList: ["private-diary.com"],
+    session: null,
+  };
+  const start = { type: "startSession", minutes: "25" };
+  const openTabs = [
+    { id: 1, url: "https://private-diary.com/today" },
+    { id: 2, url: "https://m.private-diary.com/" },
+    { id: 3, url: "https://notprivate-diary.com/" },
+    { id: 4, url: POPUP_URL },
+    { id: 5, url: "chrome://extensions" },
+    { id: 6, url: undefined },
+  ];
+
+  it("S2.4: reloads only the tabs showing a listed site, after the alarm is set", async () => {
+    const bg = setup(stored);
+    tabs.open = openTabs;
+    expect(await bg.handleMessage(start, POPUP)).toMatchObject({ ok: true });
+    expect(tabs.reloaded).toEqual([1, 2]);
+    expect(calls).toEqual([
+      "setBlockRule",
+      "save",
+      "createSessionEnd",
+      "listTabs",
+      "reloadTab",
+      "reloadTab",
+    ]);
+  });
+
+  it("S2.4: a tab that fails to reload is best effort: the others still reload, the session starts, and only the count is logged", async () => {
+    const bg = setup(stored);
+    tabs.open = openTabs;
+    tabs.failReloads.add(1);
+    expect(await bg.handleMessage(start, POPUP)).toMatchObject({ ok: true });
+    expect(tabs.reloaded).toEqual([2]);
+    expect(rules.domains).toEqual(["private-diary.com"]);
+    expect(storage.raw).toMatchObject({ session: { startedAt: NOW } });
+    expect(log.entries).toEqual([
+      {
+        level: "warn",
+        message: "Some open tabs couldn't be reloaded",
+        details: { count: 1 },
+      },
+    ]);
+  });
+
+  it("S2.4: if open tabs can't be listed, the session still starts and the error type is logged", async () => {
+    const bg = setup(stored);
+    tabs.failNextList = new TypeError("no tabs for private-diary.com");
+    expect(await bg.handleMessage(start, POPUP)).toMatchObject({ ok: true });
+    expect(alarms.sessionEnd).toBe(NOW + 25 * MINUTE);
+    expect(log.entries).toEqual([
+      {
+        level: "warn",
+        message: "Couldn't list open tabs",
+        details: { error: "TypeError" },
+      },
+    ]);
+  });
+
+  it("S2.4: tab URLs are never logged or stored", async () => {
+    const bg = setup(stored);
+    tabs.open = openTabs;
+    tabs.failReloads.add(1).add(2);
+    await bg.handleMessage(start, POPUP);
+    expect(log.text()).not.toContain("private-diary.com");
+    expect(JSON.stringify(storage.raw)).not.toContain("/today");
+  });
+
+  it("S2.4 / D7: a start that fails and rolls back reloads no tabs", async () => {
+    const bg = setup(stored);
+    tabs.open = openTabs;
+    alarms.failNextCreate = new Error("alarm refused");
+    expect(await bg.handleMessage(start, POPUP)).toMatchObject({
+      ok: false,
+      error: { code: "START_FAILED" },
+    });
+    expect(calls).not.toContain("listTabs");
+    expect(tabs.reloaded).toEqual([]);
+  });
+
+  it("S2.3: list commands never touch open tabs", async () => {
+    const bg = setup(stored);
+    tabs.open = openTabs;
+    await bg.handleMessage({ type: "addSite", input: "example.com" }, POPUP);
+    await bg.handleMessage({ type: "getState" }, POPUP);
+    expect(calls).not.toContain("listTabs");
   });
 });

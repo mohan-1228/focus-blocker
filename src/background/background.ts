@@ -4,7 +4,9 @@ import type { AlarmsPort } from "../adapters/alarms";
 import type { Clock } from "../adapters/clock";
 import type { RulesPort } from "../adapters/rules";
 import type { StoragePort } from "../adapters/storage";
+import type { TabsPort } from "../adapters/tabs";
 import { decide, type Effect } from "../core/decide";
+import { urlMatchesList } from "../core/domain";
 import { parseStoredState, type State } from "../core/state";
 import {
   errorResult,
@@ -41,6 +43,7 @@ export type BackgroundDeps = {
   storage: StoragePort;
   rules: RulesPort;
   alarms: AlarmsPort;
+  tabs: TabsPort;
   log: Logger;
   clock: Clock;
   /** chrome.runtime.id */
@@ -50,7 +53,7 @@ export type BackgroundDeps = {
 };
 
 export function createBackground(deps: BackgroundDeps) {
-  const { storage, rules, alarms, log, clock } = deps;
+  const { storage, rules, alarms, tabs, log, clock } = deps;
   const queue = createQueue();
 
   /** True only for this extension's popup page (exact URL, ignoring query and fragment). */
@@ -93,6 +96,9 @@ export function createBackground(deps: BackgroundDeps) {
       case "save":
         await storage.save(effect.state);
         break;
+      case "reloadTabs":
+        await reloadMatchingTabs(effect.domains);
+        break;
       default: {
         // The compiler errors here if a new Effect type isn't handled.
         const unhandled: never = effect;
@@ -104,8 +110,8 @@ export function createBackground(deps: BackgroundDeps) {
   }
 
   /**
-   * What undoes an effect that already ran, given the state from before the plan. The last step
-   * of a plan needs no undo: if it fails, it did nothing.
+   * What undoes an effect that already ran, given the state from before the plan, or null when
+   * nothing after it can fail (a failing step did nothing, so it is never undone).
    */
   function undoFor(effect: Effect, previous: State): Undo | null {
     switch (effect.type) {
@@ -113,7 +119,9 @@ export function createBackground(deps: BackgroundDeps) {
         return { step: "removeBlockRule", run: () => rules.removeBlockRule() };
       case "save":
         return { step: "restoreState", run: () => storage.save(previous) };
+      // The alarm needs no undo: the only step after it, reloadTabs, never fails.
       case "createSessionEnd":
+      case "reloadTabs":
         return null;
       default: {
         // The compiler errors here if a new Effect type has no undo decision.
@@ -121,6 +129,28 @@ export function createBackground(deps: BackgroundDeps) {
         return unhandled;
       }
     }
+  }
+
+  /**
+   * Reloads the open tabs showing a listed site, so the block rule applies to them right away
+   * (S2.4). Best effort, so it never throws: failures are logged as a count or an error type only.
+   * Tab URLs are compared in memory and never stored or logged (privacy, architecture §6).
+   */
+  async function reloadMatchingTabs(domains: string[]): Promise<void> {
+    let open;
+    try {
+      open = await tabs.list();
+    } catch (error) {
+      log.warn("Couldn't list open tabs", { error: errorType(error) });
+      return;
+    }
+    const matching = open.filter((tab) => urlMatchesList(tab.url, domains));
+    const results = await Promise.allSettled(
+      matching.map(async (tab) => tabs.reload(tab.id)),
+    );
+    const failed = results.filter((r) => r.status === "rejected").length;
+    if (failed > 0)
+      log.warn("Some open tabs couldn't be reloaded", { count: failed });
   }
 
   /**

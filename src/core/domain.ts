@@ -46,3 +46,20 @@ export function normalizeDomain(input: string): string | null {
     return null;
   return host;
 }
+
+/**
+ * True if `url` is an http(s) page whose host is a listed domain or one of its subdomains, the
+ * same match the blocking rule's `requestDomains` makes (architecture §5). Used to find open tabs
+ * to reload at session start. Never throws: non-web pages, malformed and missing URLs are false.
+ */
+export function urlMatchesList(
+  url: string | undefined,
+  list: readonly string[],
+): boolean {
+  if (url === undefined || !URL.canParse(url)) return false;
+  const parsed = new URL(url);
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+  let host = parsed.hostname; // already lowercase, without the port
+  if (host.endsWith(".")) host = host.slice(0, -1);
+  return list.some((domain) => host === domain || host.endsWith(`.${domain}`));
+}

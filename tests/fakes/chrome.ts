@@ -1,8 +1,9 @@
-// In-memory stand-ins for the block rule and alarm adapters. Each records its calls into a shared
+// In-memory stand-ins for the block rule, alarm and tabs adapters. Each records its calls into a shared
 // log, so tests can check the order of steps across adapters (architecture §4 start order), and
 // each can be told to fail once, so tests can check rollback (#10).
 import type { AlarmsPort } from "../../src/adapters/alarms";
 import type { RulesPort } from "../../src/adapters/rules";
+import type { OpenTab, TabsPort } from "../../src/adapters/tabs";
 
 export class FakeRules implements RulesPort {
   /** The domains in rule 1, or null when no rule is installed. */
@@ -45,5 +46,32 @@ export class FakeAlarms implements AlarmsPort {
     this.failNextCreate = null;
     if (error) throw error;
     this.sessionEnd = when;
+  }
+}
+
+export class FakeTabs implements TabsPort {
+  /** The open tabs list() returns. */
+  open: OpenTab[] = [];
+  /** Ids of the tabs reload() was asked to reload and did, in order. */
+  reloaded: number[] = [];
+  /** Tab ids whose reload() throws (every time). */
+  failReloads = new Set<number>();
+  /** If set, the next list() throws this once. */
+  failNextList: Error | null = null;
+
+  constructor(private readonly calls: string[]) {}
+
+  async list(): Promise<OpenTab[]> {
+    this.calls.push("listTabs");
+    const error = this.failNextList;
+    this.failNextList = null;
+    if (error) throw error;
+    return this.open.map((tab) => ({ ...tab }));
+  }
+
+  async reload(id: number): Promise<void> {
+    this.calls.push("reloadTab");
+    if (this.failReloads.has(id)) throw new Error(`tab ${id} is gone`);
+    this.reloaded.push(id);
   }
 }
