@@ -2,7 +2,13 @@
 // plan of effects as data, or a validation error. It never does I/O; the worker runs the plan.
 import type { CoreError, ErrorCode } from "./errors";
 import { normalizeDomain } from "./domain";
-import { MAX_MINUTES, MIN_MINUTES, parseDuration, sessionFor } from "./session";
+import {
+  MAX_MINUTES,
+  MIN_MINUTES,
+  isActive,
+  parseDuration,
+  sessionFor,
+} from "./session";
 import { MAX_DOMAINS, type State } from "./state";
 
 /**
@@ -35,18 +41,32 @@ const reject = (code: ErrorCode, message: string): Decision => ({
   error: { code, message },
 });
 
-/** Changes `state` by the command's rules. `now` is wall-clock ms, used to start a session. */
+/** What the user is told when a command is refused because a session is running (S3). */
+const LOCKED = {
+  startSession: "A study session is already running.",
+  addSite: "The block list is locked until the session ends.",
+  removeSite: "The block list is locked until the session ends.",
+} as const;
+
+/**
+ * Changes `state` by the command's rules. `now` is wall-clock ms: it starts a session and decides
+ * whether one is active. While one is, only getState is allowed (S3; there is no stop command).
+ */
 export function decide(
   state: State,
   command: CoreCommand,
   now: number,
 ): Decision {
+  // Precedence (§4): SESSION_ACTIVE is checked before any other rule of every changing command.
+  if (command.type !== "getState" && isActive(state.session, now))
+    return reject("SESSION_ACTIVE", LOCKED[command.type]);
+
   switch (command.type) {
     case "getState":
       return { ok: true, state, plan: [] };
 
     case "startSession": {
-      // Precedence (§4): INVALID_DURATION → EMPTY_LIST. SESSION_ACTIVE comes first in #12.
+      // Precedence (§4): SESSION_ACTIVE (above) → INVALID_DURATION → EMPTY_LIST.
       const minutes = parseDuration(command.minutes);
       if (minutes === null) {
         return reject(
@@ -72,7 +92,7 @@ export function decide(
     }
 
     case "addSite": {
-      // Precedence (§4): INVALID_DOMAIN → DUPLICATE_DOMAIN → LIST_FULL. SESSION_ACTIVE comes first in #12.
+      // Precedence (§4): SESSION_ACTIVE (above) → INVALID_DOMAIN → DUPLICATE_DOMAIN → LIST_FULL.
       const domain = normalizeDomain(command.input);
       if (domain === null)
         return reject("INVALID_DOMAIN", "Enter a website like facebook.com.");

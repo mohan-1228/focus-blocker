@@ -5,6 +5,7 @@ import {
   MAX_MINUTES,
   MIN_MINUTES,
   PRESETS,
+  isActive,
   parseDuration,
   sessionFor,
 } from "../../src/core/session";
@@ -59,5 +60,20 @@ describe("sessionFor", () => {
       startedAt: NOW,
       endsAt: NOW + 240 * MINUTE,
     });
+  });
+});
+
+describe("isActive", () => {
+  const session = { startedAt: NOW, endsAt: NOW + 25 * MINUTE };
+
+  it("§3: a stored session is active from its start until just before its end", () => {
+    expect(isActive(session, NOW)).toBe(true);
+    expect(isActive(session, session.endsAt - 1)).toBe(true);
+  });
+
+  it("§3: no session, or a session at or past its end time (expired), is not active", () => {
+    expect(isActive(null, NOW)).toBe(false);
+    expect(isActive(session, session.endsAt)).toBe(false);
+    expect(isActive(session, session.endsAt + MINUTE)).toBe(false);
   });
 });
