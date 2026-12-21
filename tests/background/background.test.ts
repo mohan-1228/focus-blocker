@@ -338,3 +338,134 @@ describe("background: unexpected failures (D14)", () => {
     expect(log.text()).not.toContain("private-diary.com");
   });
 });
+
+describe("background: a failed start leaves nothing behind (#10)", () => {
+  const stored = {
+    schemaVersion: 1,
+    blockList: ["private-diary.com"],
+    session: null,
+  };
+  const start = { type: "startSession", minutes: "25" };
+
+  it("D6: installing the rule fails → BLOCKING_FAILED, nothing saved, no alarm", async () => {
+    const bg = setup(stored);
+    rules.failNextSet = new Error("rule rejected");
+    expect(await bg.handleMessage(start, POPUP)).toMatchObject({
+      ok: false,
+      error: { code: "BLOCKING_FAILED" },
+    });
+    expect(calls).toEqual(["setBlockRule"]);
+    expect(rules.domains).toBeNull();
+    expect(storage.raw).toEqual(stored);
+    expect(alarms.sessionEnd).toBeNull();
+    expect(log.entries).toEqual([
+      {
+        level: "error",
+        message: "Starting a session failed",
+        details: { step: "setBlockRule", error: "Error" },
+      },
+    ]);
+  });
+
+  it("D7: saving the session fails → START_FAILED, rule removed, no session, no alarm", async () => {
+    const bg = setup(stored);
+    storage.failNextSave = new Error("disk full");
+    expect(await bg.handleMessage(start, POPUP)).toMatchObject({
+      ok: false,
+      error: { code: "START_FAILED" },
+    });
+    expect(calls).toEqual(["setBlockRule", "save", "removeBlockRule"]);
+    expect(rules.domains).toBeNull();
+    expect(storage.raw).toEqual(stored);
+    expect(alarms.sessionEnd).toBeNull();
+  });
+
+  // Undo runs newest first: if the worker dies mid-rollback, what's left is a stray rule (settle
+  // removes it, #13), never a saved session without its block.
+  it("D7: creating the alarm fails → START_FAILED, saved session cleared, then rule removed", async () => {
+    const bg = setup(stored);
+    alarms.failNextCreate = new Error("alarm refused");
+    expect(await bg.handleMessage(start, POPUP)).toMatchObject({
+      ok: false,
+      error: { code: "START_FAILED" },
+    });
+    expect(calls).toEqual([
+      "setBlockRule",
+      "save",
+      "createSessionEnd",
+      "save",
+      "removeBlockRule",
+    ]);
+    expect(rules.domains).toBeNull();
+    expect(storage.raw).toEqual(stored);
+    expect(alarms.sessionEnd).toBeNull();
+  });
+
+  it("D12: removing the rule fails during rollback → still START_FAILED, failure logged", async () => {
+    const bg = setup(stored);
+    storage.failNextSave = new Error("disk full");
+    rules.failNextRemove = new Error("remove refused");
+    expect(await bg.handleMessage(start, POPUP)).toMatchObject({
+      ok: false,
+      error: { code: "START_FAILED" },
+    });
+    expect(storage.raw).toEqual(stored);
+    expect(log.entries).toEqual([
+      {
+        level: "error",
+        message: "Rollback step failed",
+        details: { step: "removeBlockRule", error: "Error" },
+      },
+      {
+        level: "error",
+        message: "Starting a session failed",
+        details: { step: "save", error: "Error" },
+      },
+    ]);
+  });
+
+  // A saved session always keeps its block: once an undo fails, older steps stay in place.
+  it("D12: clearing the session fails during rollback → still START_FAILED, block kept, failure logged", async () => {
+    const bg = setup(stored);
+    alarms.failNextCreate = new Error("alarm refused");
+    storage.failSaveNumber = { number: 2, error: new Error("disk full") };
+    expect(await bg.handleMessage(start, POPUP)).toMatchObject({
+      ok: false,
+      error: { code: "START_FAILED" },
+    });
+    expect(calls).toEqual(["setBlockRule", "save", "createSessionEnd", "save"]);
+    expect(rules.domains).toEqual(["private-diary.com"]);
+    expect(log.entries).toEqual([
+      {
+        level: "error",
+        message: "Rollback step failed",
+        details: { step: "restoreState", error: "Error" },
+      },
+      {
+        level: "error",
+        message: "Starting a session failed",
+        details: { step: "createSessionEnd", error: "Error" },
+      },
+    ]);
+  });
+
+  it("D12: rollback logs only error types, never the domains or error messages", async () => {
+    const bg = setup(stored);
+    storage.failNextSave = new TypeError("could not save private-diary.com");
+    rules.failNextRemove = new RangeError(
+      "could not unblock private-diary.com",
+    );
+    await bg.handleMessage(start, POPUP);
+    expect(log.text()).toContain("RangeError");
+    expect(log.text()).not.toContain("private-diary.com");
+  });
+
+  it("D7: after a failed start, the next start works", async () => {
+    const bg = setup(stored);
+    alarms.failNextCreate = new Error("alarm refused");
+    await bg.handleMessage(start, POPUP);
+    expect(await bg.handleMessage(start, POPUP)).toMatchObject({ ok: true });
+    expect(rules.domains).toEqual(["private-diary.com"]);
+    expect(alarms.sessionEnd).toBe(NOW + 25 * MINUTE);
+  });
+});

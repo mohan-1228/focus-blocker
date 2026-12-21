@@ -8,6 +8,8 @@ export class FakeStorage implements StoragePort {
   failNextLoad: Error | null = null;
   /** If set, the next save() throws this error once and stores nothing. */
   failNextSave: Error | null = null;
+  /** If set, the save with this number (1 = the first save) throws `error` and stores nothing. */
+  failSaveNumber: { number: number; error: Error } | null = null;
 
   private held: Promise<void> | null = null;
 
@@ -43,6 +45,11 @@ export class FakeStorage implements StoragePort {
     if (this.failNextSave) {
       const error = this.failNextSave;
       this.failNextSave = null;
+      throw error;
+    }
+    if (this.failSaveNumber?.number === this.saves) {
+      const { error } = this.failSaveNumber;
+      this.failSaveNumber = null;
       throw error;
     }
     this.raw = structuredClone(state);

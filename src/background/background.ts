@@ -15,6 +15,20 @@ import {
 import { errorType } from "../shared/errors";
 import { createQueue } from "./queue";
 
+/** One way to undo an effect that already ran; `step` names it in logs. */
+type Undo = { step: string; run: () => Promise<void> };
+
+/** A plan step threw. `cause` is the original error; the steps before it were already undone. */
+class StepFailed extends Error {
+  constructor(
+    readonly step: Effect["type"],
+    override readonly cause: unknown,
+  ) {
+    super(`Plan step failed: ${step}`);
+    this.name = "StepFailed";
+  }
+}
+
 export interface Logger {
   error(message: string, details?: Record<string, unknown>): void;
   warn(message: string, details?: Record<string, unknown>): void;
@@ -67,36 +81,116 @@ export function createBackground(deps: BackgroundDeps) {
     return loaded.state;
   }
 
-  /** Runs a decision's plan of effects, in order (architecture §4: the shell owns all I/O). */
-  async function runPlan(plan: Effect[]): Promise<void> {
+  /** Runs one effect through its adapter. */
+  async function runEffect(effect: Effect): Promise<void> {
+    switch (effect.type) {
+      case "setBlockRule":
+        await rules.setBlockRule(effect.domains);
+        break;
+      case "createSessionEnd":
+        await alarms.createSessionEnd(effect.when);
+        break;
+      case "save":
+        await storage.save(effect.state);
+        break;
+      default: {
+        // The compiler errors here if a new Effect type isn't handled.
+        const unhandled: never = effect;
+        throw new Error(
+          `Unhandled effect: ${(unhandled as { type: string }).type}`,
+        );
+      }
+    }
+  }
+
+  /**
+   * What undoes an effect that already ran, given the state from before the plan. The last step
+   * of a plan needs no undo: if it fails, it did nothing.
+   */
+  function undoFor(effect: Effect, previous: State): Undo | null {
+    switch (effect.type) {
+      case "setBlockRule":
+        return { step: "removeBlockRule", run: () => rules.removeBlockRule() };
+      case "save":
+        return { step: "restoreState", run: () => storage.save(previous) };
+      case "createSessionEnd":
+        return null;
+      default: {
+        // The compiler errors here if a new Effect type has no undo decision.
+        const unhandled: never = effect;
+        return unhandled;
+      }
+    }
+  }
+
+  /**
+   * Runs a decision's plan of effects in order (architecture §4: the shell owns all I/O). If a step
+   * fails, the steps already run are undone newest first (§4), and a StepFailed naming the failed
+   * step is thrown. Newest first means the saved session is cleared before rule 1 is removed, so
+   * neither a worker killed mid-rollback nor a failed undo leaves a session without its block.
+   */
+  async function runPlan(plan: Effect[], previous: State): Promise<void> {
+    const undos: Undo[] = [];
     for (const effect of plan) {
-      switch (effect.type) {
-        case "setBlockRule":
-          await rules.setBlockRule(effect.domains);
-          break;
-        case "createSessionEnd":
-          await alarms.createSessionEnd(effect.when);
-          break;
-        case "save":
-          await storage.save(effect.state);
-          break;
-        default: {
-          // The compiler errors here if a new Effect type isn't handled.
-          const unhandled: never = effect;
-          throw new Error(
-            `Unhandled effect: ${(unhandled as { type: string }).type}`,
-          );
-        }
+      try {
+        await runEffect(effect);
+      } catch (error) {
+        await rollBack(undos);
+        throw new StepFailed(effect.type, error);
+      }
+      const undo = undoFor(effect, previous);
+      if (undo) undos.unshift(undo); // newest first
+    }
+  }
+
+  /**
+   * Runs the undos newest first and stops at the first one that fails, so older steps stay in
+   * place under whatever the failed undo left behind: a saved session always keeps its block. The
+   * failure is logged (step name and error type only, never values) and the caller still returns
+   * the original error (D12). What's left is a stray rule or a blocked session, which settle (#13)
+   * finishes off.
+   */
+  async function rollBack(undos: Undo[]): Promise<void> {
+    for (const undo of undos) {
+      try {
+        await undo.run();
+      } catch (error) {
+        log.error("Rollback step failed", {
+          step: undo.step,
+          error: errorType(error),
+        });
+        return;
       }
     }
   }
 
   async function execute(command: Command): Promise<Result> {
-    // A failed step throws and becomes INTERNAL_ERROR; per-step rollback for startSession is #10.
-    const decision = decide(await loadState(), command, clock.now());
+    const previous = await loadState();
+    const decision = decide(previous, command, clock.now());
     if (!decision.ok) return { ok: false, error: decision.error };
-    await runPlan(decision.plan);
+    try {
+      await runPlan(decision.plan, previous);
+    } catch (error) {
+      if (!(error instanceof StepFailed)) throw error;
+      // Only a session start has its own failure codes (§4); other commands keep INTERNAL_ERROR.
+      if (command.type !== "startSession") throw error.cause;
+      return startFailed(error);
+    }
     return { ok: true, state: decision.state };
+  }
+
+  /** Maps a failed start step to its code (§4): the rule → BLOCKING_FAILED, later steps → START_FAILED. */
+  function startFailed(failure: StepFailed): Result {
+    log.error("Starting a session failed", {
+      step: failure.step,
+      error: errorType(failure.cause),
+    });
+    return failure.step === "setBlockRule"
+      ? errorResult(
+          "BLOCKING_FAILED",
+          "Couldn't turn on blocking, so the session didn't start. Try again.",
+        )
+      : errorResult("START_FAILED", "Couldn't start the session. Try again.");
   }
 
   return {

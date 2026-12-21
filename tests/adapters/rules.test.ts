@@ -35,4 +35,13 @@ describe("chromeRules", () => {
       addRules: [blockRule(["facebook.com"])],
     });
   });
+
+  it("D7: removes rule 1 and adds nothing", async () => {
+    const updateDynamicRules = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("chrome", { declarativeNetRequest: { updateDynamicRules } });
+    await chromeRules.removeBlockRule();
+    expect(updateDynamicRules).toHaveBeenCalledExactlyOnceWith({
+      removeRuleIds: [1],
+    });
+  });
 });

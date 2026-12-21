@@ -91,9 +91,9 @@ type State = {
 - **Blocking before the session exists** (`startSession` order):
   1. install DNR rule 1 → on failure: nothing saved, return `BLOCKING_FAILED`;
   2. save the session → on failure: remove rule 1, return `START_FAILED`;
-  3. create the `session-end` alarm → on failure: remove rule 1, clear the saved session, return `START_FAILED`;
+  3. create the `session-end` alarm → on failure: clear the saved session, then remove rule 1, return `START_FAILED`;
   4. reload matching open tabs → **best effort**: failures are logged (count only), the session still starts.
-     Rollback is inline, so a failed start never leaves blocking behind. If a rollback step itself fails, the failure is logged and the original error code is still returned; the stray rule is then removed by the next task's settle step (§7). If the worker is killed mid-plan, the same settle step (or `reconcile` on the next wake) is the recovery path.
+     Rollback is inline and undoes the steps already run newest first, so a worker killed mid-rollback leaves at worst a stray rule (removed by settle), never a saved session without its block. If a rollback step itself fails, rollback stops there (older steps stay in place, so a saved session keeps its block), the failure is logged and the original error code is still returned; the next task's settle step (§7) then removes a stray rule or ends the session. If the worker is killed mid-plan, the same settle step (or `reconcile` on the next wake) is the recovery path.
 - **Validation precedence** (first failing check wins, pinned by tests): `startSession`: `SESSION_ACTIVE` → `INVALID_DURATION` → `EMPTY_LIST`; `addSite`: `SESSION_ACTIVE` → `INVALID_DOMAIN` → `DUPLICATE_DOMAIN` → `LIST_FULL`; `removeSite`: `SESSION_ACTIVE` → `NOT_FOUND`.
 - **Queue resilience**: a task that throws unexpectedly is caught and logged, its caller gets `INTERNAL_ERROR`, and the queue moves on to the next task (never stalls).
 - Tests assert on `code`, never on message text.
