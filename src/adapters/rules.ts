@@ -6,6 +6,8 @@ export const BLOCK_RULE_ID = 1;
 export interface RulesPort {
   /** Installs rule 1 blocking `domains`, replacing any rule 1 already there. */
   setBlockRule(domains: string[]): Promise<void>;
+  /** Removes rule 1; does nothing if it isn't installed. */
+  removeBlockRule(): Promise<void>;
 }
 
 /**
@@ -35,6 +37,11 @@ export const chromeRules: RulesPort = {
     await chrome.declarativeNetRequest.updateDynamicRules({
       removeRuleIds: [BLOCK_RULE_ID],
       addRules: [blockRule(domains)],
+    });
+  },
+  async removeBlockRule() {
+    await chrome.declarativeNetRequest.updateDynamicRules({
+      removeRuleIds: [BLOCK_RULE_ID],
     });
   },
 };
