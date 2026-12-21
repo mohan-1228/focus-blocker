@@ -1,5 +1,6 @@
 // Stored state and its validating loader (architecture §3). Pure: no chrome.* calls, no logging.
 import { normalizeDomain } from "./domain";
+import { MAX_MINUTES } from "./session";
 
 export const SCHEMA_VERSION = 1;
 /** Block-list cap: keeps the single DNR rule well inside Chrome's limits (architecture §4). */
@@ -89,5 +90,9 @@ function parseSession(raw: unknown): Session | null {
   if (!Number.isSafeInteger(startedAt) || !Number.isSafeInteger(endsAt))
     return null;
   if ((endsAt as number) <= (startedAt as number)) return null;
+  // Longer than any session can be started for: tampered or corrupt, and it must never lock the
+  // list for longer than that (D11; there is no stop command).
+  if ((endsAt as number) - (startedAt as number) > MAX_MINUTES * 60_000)
+    return null;
   return { startedAt: startedAt as number, endsAt: endsAt as number };
 }

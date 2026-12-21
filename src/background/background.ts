@@ -1,12 +1,14 @@
 // The worker's logic, with Chrome APIs injected (architecture §1). service-worker.ts wires the real
 // adapters; tests pass fakes.
-import type { AlarmsPort } from "../adapters/alarms";
+import { SESSION_END_ALARM, type AlarmsPort } from "../adapters/alarms";
 import type { Clock } from "../adapters/clock";
 import type { RulesPort } from "../adapters/rules";
 import type { StoragePort } from "../adapters/storage";
 import type { TabsPort } from "../adapters/tabs";
 import { decide, type Effect } from "../core/decide";
 import { urlMatchesList } from "../core/domain";
+import { isActive } from "../core/session";
+import { settle } from "../core/settle";
 import { parseStoredState, type State } from "../core/state";
 import {
   errorResult,
@@ -51,6 +53,9 @@ export type BackgroundDeps = {
   /** chrome.runtime.getURL("popup/popup.html") */
   popupUrl: string;
 };
+
+/** How long after a failed session end the alarm retries it (ms); Chrome's minimum is 30 s. */
+export const RETRY_MS = 60_000;
 
 export function createBackground(deps: BackgroundDeps) {
   const { storage, rules, alarms, tabs, log, clock } = deps;
@@ -99,6 +104,12 @@ export function createBackground(deps: BackgroundDeps) {
       case "reloadTabs":
         await reloadMatchingTabs(effect.domains);
         break;
+      case "removeBlockRule":
+        await rules.removeBlockRule();
+        break;
+      case "clearSessionEnd":
+        await alarms.clearSessionEnd();
+        break;
       default: {
         // The compiler errors here if a new Effect type isn't handled.
         const unhandled: never = effect;
@@ -122,6 +133,10 @@ export function createBackground(deps: BackgroundDeps) {
       // The alarm needs no undo: the only step after it, reloadTabs, never fails.
       case "createSessionEnd":
       case "reloadTabs":
+        return null;
+      // decide() never plans these, only settle() does, and a settle plan is never rolled back (§7).
+      case "removeBlockRule":
+      case "clearSessionEnd":
         return null;
       default: {
         // The compiler errors here if a new Effect type has no undo decision.
@@ -194,9 +209,46 @@ export function createBackground(deps: BackgroundDeps) {
     }
   }
 
+  /**
+   * Runs `plan` in order and stops at the first step that fails: no rollback, because every step
+   * is idempotent and the next task's settle starts over (§7, D13). The failure is logged by step
+   * name and error type only. Returns whether every step ran.
+   */
+  async function runSteps(plan: Effect[], failure: string): Promise<boolean> {
+    for (const effect of plan) {
+      try {
+        await runEffect(effect);
+      } catch (error) {
+        log.error(failure, { step: effect.type, error: errorType(error) });
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * The start of every task (§7 "settle first"): load, settle, run the settle plan. Returns the
+   * settled state, or the loaded one if settling failed, so an expired session stays stored (and
+   * still counts as over) until a later task finishes ending it.
+   */
+  async function loadSettled(now: number): Promise<State> {
+    const loaded = await loadState();
+    const settled = settle(loaded, now);
+    const done = await runSteps(settled.plan, "Settling the session failed");
+    return done ? settled.state : loaded;
+  }
+
+  /** Runs a background task (alarm or reconcile) in the queue; it never rejects, it logs instead. */
+  function background(name: string, task: () => Promise<void>): Promise<void> {
+    return queue.run(task).catch((error: unknown) => {
+      log.error(`Unexpected error during ${name}`, { error: errorType(error) });
+    });
+  }
+
   async function execute(command: Command): Promise<Result> {
-    const previous = await loadState();
-    const decision = decide(previous, command, clock.now());
+    const now = clock.now();
+    const previous = await loadSettled(now);
+    const decision = decide(previous, command, now);
     if (!decision.ok) return { ok: false, error: decision.error };
     try {
       await runPlan(decision.plan, previous);
@@ -224,6 +276,49 @@ export function createBackground(deps: BackgroundDeps) {
   }
 
   return {
+    /**
+     * Brings Chrome in line with the stored session (§7), on every worker start, onStartup and
+     * onInstalled: Chrome may have lost the rule or the alarm across a restart or a re-enable.
+     * After settling, an active session gets rule 1 (replaced) and its alarm (re-created).
+     * Idempotent, and it never rejects.
+     */
+    reconcile(): Promise<void> {
+      return background("reconcile", async () => {
+        const now = clock.now();
+        const state = await loadSettled(now);
+        if (state.session === null || !isActive(state.session, now)) return;
+        await runSteps(
+          [
+            { type: "setBlockRule", domains: [...state.blockList] },
+            { type: "createSessionEnd", when: state.session.endsAt },
+          ],
+          "Restoring the session failed",
+        );
+      });
+    },
+
+    /**
+     * Handles chrome.alarms.onAlarm: the session-end alarm settles, which ends an expired session.
+     * The alarm is one-shot, so if a session is still stored afterwards it is re-armed (D13): for
+     * the end time if the alarm fired early, or RETRY_MS from now if ending it failed. That way a
+     * failed end never waits for the user's next action to unblock the sites.
+     */
+    onAlarm(name: string): Promise<void> {
+      if (name !== SESSION_END_ALARM) return Promise.resolve();
+      return background("the session-end alarm", async () => {
+        const now = clock.now();
+        const state = await loadSettled(now);
+        if (state.session === null) return;
+        const when = isActive(state.session, now)
+          ? state.session.endsAt
+          : now + RETRY_MS;
+        await runSteps(
+          [{ type: "createSessionEnd", when }],
+          "Re-arming the session-end alarm failed",
+        );
+      });
+    },
+
     /**
      * Handles a message from chrome.runtime.onMessage. Returns null for senders that aren't the
      * popup (no response is sent), otherwise a promise of the result.

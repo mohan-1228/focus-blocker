@@ -16,4 +16,11 @@ describe("chromeAlarms", () => {
       when: 1_800_001_500_000,
     });
   });
+
+  it("S5.2: clears the session-end alarm by name", async () => {
+    const clear = vi.fn().mockResolvedValue(true);
+    vi.stubGlobal("chrome", { alarms: { clear } });
+    await chromeAlarms.clearSessionEnd();
+    expect(clear).toHaveBeenCalledExactlyOnceWith("session-end");
+  });
 });

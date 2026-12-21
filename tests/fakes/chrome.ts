@@ -1,6 +1,6 @@
 // In-memory stand-ins for the block rule, alarm and tabs adapters. Each records its calls into a shared
 // log, so tests can check the order of steps across adapters (architecture §4 start order), and
-// each can be told to fail once, so tests can check rollback (#10).
+// each can be told to fail once, so tests can check rollback (#10) and settle retries (#13).
 import type { AlarmsPort } from "../../src/adapters/alarms";
 import type { RulesPort } from "../../src/adapters/rules";
 import type { OpenTab, TabsPort } from "../../src/adapters/tabs";
@@ -12,6 +12,9 @@ export class FakeRules implements RulesPort {
   failNextSet: Error | null = null;
   /** If set, the next removeBlockRule() throws this once and removes nothing. */
   failNextRemove: Error | null = null;
+  /** If set, the removeBlockRule() with this number (1 = the first) throws `error` and removes nothing. */
+  failRemoveNumber: { number: number; error: Error } | null = null;
+  private removes = 0;
 
   constructor(private readonly calls: string[]) {}
 
@@ -25,6 +28,12 @@ export class FakeRules implements RulesPort {
 
   async removeBlockRule(): Promise<void> {
     this.calls.push("removeBlockRule");
+    this.removes++;
+    if (this.failRemoveNumber?.number === this.removes) {
+      const { error } = this.failRemoveNumber;
+      this.failRemoveNumber = null;
+      throw error;
+    }
     const error = this.failNextRemove;
     this.failNextRemove = null;
     if (error) throw error;
@@ -37,6 +46,8 @@ export class FakeAlarms implements AlarmsPort {
   sessionEnd: number | null = null;
   /** If set, the next createSessionEnd() throws this once and schedules nothing. */
   failNextCreate: Error | null = null;
+  /** If set, the next clearSessionEnd() throws this once and clears nothing. */
+  failNextClear: Error | null = null;
 
   constructor(private readonly calls: string[]) {}
 
@@ -46,6 +57,14 @@ export class FakeAlarms implements AlarmsPort {
     this.failNextCreate = null;
     if (error) throw error;
     this.sessionEnd = when;
+  }
+
+  async clearSessionEnd(): Promise<void> {
+    this.calls.push("clearSessionEnd");
+    const error = this.failNextClear;
+    this.failNextClear = null;
+    if (error) throw error;
+    this.sessionEnd = null;
   }
 }
 

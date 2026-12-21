@@ -1,5 +1,4 @@
 // The validating loader (architecture §3, D10): stored data is untrusted, so it is checked on every load.
-// Full domain rules arrive in #8 and the 240-minute session check in #13.
 import { describe, expect, it } from "vitest";
 import {
   MAX_DOMAINS,
@@ -110,6 +109,35 @@ describe("parseStoredState", () => {
       expect(result.state.session, JSON.stringify(session)).toBeNull();
       expect(result.sessionReset, JSON.stringify(session)).toBe(true);
     }
+  });
+
+  it("D11: resets a session that is longer than 240 minutes, empty, or has non-integer times", () => {
+    const MINUTE = 60_000;
+    const start = 1_800_000_000_000;
+    const bad = [
+      { startedAt: start, endsAt: start + 240 * MINUTE + 1 },
+      { startedAt: start, endsAt: start + 10_000 * MINUTE },
+      { startedAt: start, endsAt: start },
+      { startedAt: start, endsAt: Number.POSITIVE_INFINITY },
+      { startedAt: "1800000000000", endsAt: start + MINUTE },
+    ];
+    for (const session of bad) {
+      const result = parseStoredState({
+        schemaVersion: 1,
+        blockList: [],
+        session,
+      });
+      expect(result.state.session, JSON.stringify(session)).toBeNull();
+      expect(result.sessionReset, JSON.stringify(session)).toBe(true);
+    }
+  });
+
+  it("D11: keeps a session of exactly 240 minutes", () => {
+    const session = { startedAt: 0, endsAt: 240 * 60_000 };
+    expect(
+      parseStoredState({ schemaVersion: 1, blockList: [], session }).state
+        .session,
+    ).toEqual(session);
   });
 
   it("#7: does not modify the input", () => {

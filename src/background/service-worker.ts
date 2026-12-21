@@ -25,3 +25,14 @@ chrome.runtime.onMessage.addListener(
     background.handleMessage(message, sender),
   ),
 );
+chrome.alarms.onAlarm.addListener(
+  (alarm) => void background.onAlarm(alarm.name),
+);
+// The top-level reconcile below already runs whenever these start the worker; they are kept as the
+// documented Chrome signals (§7) in case a start ever reuses a running worker. Reconcile is idempotent.
+chrome.runtime.onStartup.addListener(() => void background.reconcile());
+chrome.runtime.onInstalled.addListener(() => void background.reconcile());
+
+// Every time the worker starts (a browser start, a re-enable, or a wake after being stopped), bring
+// Chrome in line with the stored session (§7). The queue keeps it from racing the event that woke it.
+void background.reconcile();
