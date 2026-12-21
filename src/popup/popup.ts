@@ -4,6 +4,7 @@ import type { Command, ErrorCode } from "../shared/messages";
 import {
   applyReply,
   initialModel,
+  isLocked,
   replyErrorCode,
   sessionText,
   view,
@@ -70,12 +71,23 @@ function focusAfterRemove(index: number): void {
   (next ?? byId("site-input")).focus();
 }
 
+/** Whether the last render was locked, to move focus once when the lock turns on. */
+let wasLocked = false;
+
 function render(): void {
   const shown = view(model);
+  // The time is read once per render; the popup re-checks it on its next render (#14 adds a tick).
+  const now = Date.now();
+  const locked = isLocked(model, now);
   byId("site-list").replaceChildren(...shown.sites.map(siteItem));
+  // Disabling the fieldset disables every control inside it, including the Remove buttons (S3).
+  byId<HTMLFieldSetElement>("controls").disabled = locked;
   showText(byId("empty"), shown.emptyText);
-  showText(byId("session"), sessionText(model));
+  showText(byId("session"), sessionText(model, now));
   showError(shown.errorText);
+  // The clicked Start button is now disabled and would drop focus; keep keyboard users in place.
+  if (locked && !wasLocked) byId("session").focus();
+  wasLocked = locked;
 }
 
 type Outcome = {

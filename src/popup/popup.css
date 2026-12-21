@@ -59,3 +59,10 @@ label {
 #session {
   font-weight: 600;
 }
+
+#controls {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}

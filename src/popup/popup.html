@@ -9,49 +9,52 @@
     <main>
       <h1>Focus Blocker</h1>
       <h2>Study session</h2>
-      <p id="session" hidden></p>
-      <div class="row" id="presets">
-        <button type="button" data-minutes="25">Start 25 min</button>
-        <button type="button" data-minutes="50">Start 50 min</button>
-        <button type="button" data-minutes="90">Start 90 min</button>
-      </div>
-      <form id="start-form">
-        <label for="minutes-input">Custom minutes (5–240)</label>
-        <!-- The worker validates: whole minutes from 5 to 240. -->
-        <div class="row">
-          <input
-            id="minutes-input"
-            type="text"
-            inputmode="numeric"
-            maxlength="300"
-            aria-describedby="error"
-            autocomplete="off"
-            placeholder="5–240"
-          />
-          <button type="submit">Start</button>
+      <p id="session" tabindex="-1" hidden></p>
+      <!-- Disabled as a whole during a session (S3), so every control inside is locked, even new ones. -->
+      <fieldset id="controls">
+        <div class="row" id="presets">
+          <button type="button" data-minutes="25">Start 25 min</button>
+          <button type="button" data-minutes="50">Start 50 min</button>
+          <button type="button" data-minutes="90">Start 90 min</button>
         </div>
-      </form>
-      <h2>Block list</h2>
-      <form id="add-form">
-        <label for="site-input">Site to block</label>
-        <!-- maxlength matches MAX_FIELD_LENGTH in src/shared/messages.ts; the worker enforces it too. -->
-        <div class="row">
-          <input
-            id="site-input"
-            type="text"
-            maxlength="300"
-            aria-describedby="error"
-            autocomplete="off"
-            spellcheck="false"
-            placeholder="facebook.com"
-          />
-          <button type="submit">Add</button>
-        </div>
-      </form>
-      <!-- Always present (never hidden) so screen readers announce changes. -->
-      <p id="error" role="alert"></p>
-      <ul id="site-list"></ul>
-      <p id="empty" hidden></p>
+        <form id="start-form">
+          <label for="minutes-input">Custom minutes (5–240)</label>
+          <!-- The worker validates: whole minutes from 5 to 240. -->
+          <div class="row">
+            <input
+              id="minutes-input"
+              type="text"
+              inputmode="numeric"
+              maxlength="300"
+              aria-describedby="error"
+              autocomplete="off"
+              placeholder="5–240"
+            />
+            <button type="submit">Start</button>
+          </div>
+        </form>
+        <h2>Block list</h2>
+        <form id="add-form">
+          <label for="site-input">Site to block</label>
+          <!-- maxlength matches MAX_FIELD_LENGTH in src/shared/messages.ts; the worker enforces it too. -->
+          <div class="row">
+            <input
+              id="site-input"
+              type="text"
+              maxlength="300"
+              aria-describedby="error"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="facebook.com"
+            />
+            <button type="submit">Add</button>
+          </div>
+        </form>
+        <!-- Always present (never hidden) so screen readers announce changes. -->
+        <p id="error" role="alert"></p>
+        <ul id="site-list"></ul>
+        <p id="empty" hidden></p>
+      </fieldset>
     </main>
     <script type="module" src="./popup.ts"></script>
   </body>

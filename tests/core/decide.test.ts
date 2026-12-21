@@ -237,3 +237,103 @@ describe("decide: command types", () => {
     expectTypeOf<CoreCommand>().toEqualTypeOf<Command>();
   });
 });
+
+describe("decide: the lock while a session is active (S3)", () => {
+  const session = { startedAt: NOW - MINUTE, endsAt: NOW + 24 * MINUTE };
+  const running = (blockList: string[]): State => ({
+    schemaVersion: 1,
+    blockList,
+    session,
+  });
+  const locked = {
+    ok: false,
+    error: {
+      code: "SESSION_ACTIVE",
+      message: "The block list is locked until the session ends.",
+    },
+  };
+
+  it("S3.2: rejects adding a site with SESSION_ACTIVE and plans nothing", () => {
+    expect(
+      decide(
+        running(["facebook.com"]),
+        { type: "addSite", input: "x.com" },
+        NOW,
+      ),
+    ).toEqual(locked);
+  });
+
+  it("S3.2: rejects removing a site with SESSION_ACTIVE and plans nothing", () => {
+    expect(
+      decide(
+        running(["facebook.com"]),
+        { type: "removeSite", domain: "facebook.com" },
+        NOW,
+      ),
+    ).toEqual(locked);
+  });
+
+  it("§4: rejects starting another session with SESSION_ACTIVE", () => {
+    expect(
+      decide(
+        running(["facebook.com"]),
+        { type: "startSession", minutes: "25" },
+        NOW,
+      ),
+    ).toEqual({
+      ok: false,
+      error: {
+        code: "SESSION_ACTIVE",
+        message: "A study session is already running.",
+      },
+    });
+  });
+
+  it("D18: SESSION_ACTIVE wins over invalid minutes and an empty list", () => {
+    const result = decide(
+      running([]),
+      { type: "startSession", minutes: "4" },
+      NOW,
+    );
+    expect(result.ok || result.error.code).toBe("SESSION_ACTIVE");
+  });
+
+  it("§4: SESSION_ACTIVE wins over INVALID_DOMAIN, DUPLICATE_DOMAIN and NOT_FOUND", () => {
+    const list = running(["facebook.com"]);
+    for (const command of [
+      { type: "addSite", input: "hello" },
+      { type: "addSite", input: "facebook.com" },
+      { type: "removeSite", domain: "instagram.com" },
+    ] as const) {
+      const result = decide(list, command, NOW);
+      expect(result.ok || result.error.code, JSON.stringify(command)).toBe(
+        "SESSION_ACTIVE",
+      );
+    }
+  });
+
+  it("§4: still answers getState during a session", () => {
+    const current = running(["facebook.com"]);
+    expect(decide(current, { type: "getState" }, NOW)).toEqual({
+      ok: true,
+      state: current,
+      plan: [],
+    });
+  });
+
+  it("§3: a session at or past its end time doesn't lock: add, remove and start all work", () => {
+    const expired = running(["facebook.com"]);
+    for (const now of [session.endsAt, session.endsAt + MINUTE]) {
+      for (const command of [
+        { type: "addSite", input: "x.com" },
+        { type: "removeSite", domain: "facebook.com" },
+        { type: "startSession", minutes: "25" },
+      ] as const) {
+        expect(
+          decide(expired, command, now).ok,
+          `${command.type} at ${now}`,
+        ).toBe(true);
+      }
+    }
+  });
+});

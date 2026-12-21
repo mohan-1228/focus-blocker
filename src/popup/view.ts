@@ -1,4 +1,5 @@
 // The popup's model and view (architecture §2): pure, so popup.ts only renders and sends commands.
+import { isActive } from "../core/session";
 import type { State } from "../core/state";
 import type { ErrorCode, Result } from "../shared/messages";
 
@@ -51,9 +52,14 @@ export function replyErrorCode(reply: unknown): ErrorCode | null {
   return isResult(reply) && !reply.ok ? reply.error.code : null;
 }
 
-/** What to say about the session: SESSION_TEXT while one is stored, otherwise null (hidden). */
-export function sessionText(model: PopupModel): string | null {
-  return model.state?.session ? SESSION_TEXT : null;
+/** True while the last known state has an active session at `now`: start and list edits are off. */
+export function isLocked(model: PopupModel, now: number): boolean {
+  return isActive(model.state?.session ?? null, now);
+}
+
+/** What to say about the session: SESSION_TEXT while one is active at `now`, otherwise null. */
+export function sessionText(model: PopupModel, now: number): string | null {
+  return isLocked(model, now) ? SESSION_TEXT : null;
 }
 
 /**

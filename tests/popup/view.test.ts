@@ -7,12 +7,15 @@ import {
   SESSION_TEXT,
   applyReply,
   initialModel,
+  isLocked,
   replyErrorCode,
   sessionText,
   view,
 } from "../../src/popup/view";
 import type { ErrorCode } from "../../src/shared/messages";
 
+const NOW = 1_800_000_000_000;
+const MINUTE = 60_000;
 const state = (blockList: string[]) => ({
   schemaVersion: 1 as const,
   blockList,
@@ -115,18 +118,26 @@ describe("popup: starting a session (S1)", () => {
     state: {
       schemaVersion: 1 as const,
       blockList: ["facebook.com"],
-      session: { startedAt: 1, endsAt: 2 },
+      session: { startedAt: NOW, endsAt: NOW + 25 * MINUTE },
     },
   };
 
   it("S1.1: says a session is running once the worker reports one", () => {
-    expect(sessionText(applyReply(initialModel, running))).toBe(SESSION_TEXT);
+    expect(sessionText(applyReply(initialModel, running), NOW)).toBe(
+      SESSION_TEXT,
+    );
   });
 
   it("S1.1: says nothing about a session when none is running or before the first answer", () => {
-    expect(sessionText(initialModel)).toBeNull();
+    expect(sessionText(initialModel, NOW)).toBeNull();
     expect(
-      sessionText(applyReply(initialModel, ok(["facebook.com"]))),
+      sessionText(applyReply(initialModel, ok(["facebook.com"])), NOW),
+    ).toBeNull();
+  });
+
+  it("§3: says nothing about a session past its end time, even before it is cleared", () => {
+    expect(
+      sessionText(applyReply(initialModel, running), NOW + 25 * MINUTE),
     ).toBeNull();
   });
 
@@ -159,5 +170,29 @@ describe("popup: which field a failure is about", () => {
     ]) {
       expect(replyErrorCode(reply), JSON.stringify(reply)).toBeNull();
     }
+  });
+});
+
+describe("popup: the lock while a session is active (S3)", () => {
+  const withSession = applyReply(initialModel, {
+    ok: true as const,
+    state: {
+      schemaVersion: 1 as const,
+      blockList: ["facebook.com"],
+      session: { startedAt: NOW, endsAt: NOW + 25 * MINUTE },
+    },
+  });
+
+  it("S3.2: locks the start, add and remove controls while a session is active", () => {
+    expect(isLocked(withSession, NOW)).toBe(true);
+    expect(isLocked(withSession, NOW + 25 * MINUTE - 1)).toBe(true);
+  });
+
+  it("§3: unlocks with no session, before the first answer, and once the end time is reached", () => {
+    expect(isLocked(applyReply(initialModel, ok(["facebook.com"])), NOW)).toBe(
+      false,
+    );
+    expect(isLocked(initialModel, NOW)).toBe(false);
+    expect(isLocked(withSession, NOW + 25 * MINUTE)).toBe(false);
   });
 });

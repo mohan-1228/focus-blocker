@@ -25,3 +25,11 @@ export function parseDuration(raw: string): number | null {
 export function sessionFor(now: number, minutes: number): Session {
   return { startedAt: now, endsAt: now + minutes * MINUTE_MS };
 }
+
+/**
+ * True while `session` is running at `now` (wall-clock ms). A stored session at or past its end
+ * time is expired and counts as inactive everywhere, even before it is cleared (architecture §3).
+ */
+export function isActive(session: Session | null, now: number): boolean {
+  return session !== null && now < session.endsAt;
+}

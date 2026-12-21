@@ -569,3 +569,40 @@ describe("background: tabs already open when a session starts (S2.4)", () => {
     expect(calls).not.toContain("listTabs");
   });
 });
+
+describe("background: the lock while a session is active (S3)", () => {
+  const running = {
+    schemaVersion: 1,
+    blockList: ["facebook.com"],
+    session: { startedAt: NOW - MINUTE, endsAt: NOW + 24 * MINUTE },
+  };
+
+  it("S3.2: refuses to add or remove a site, saves nothing and touches no rule, alarm or tab", async () => {
+    for (const command of [
+      { type: "addSite", input: "instagram.com" },
+      { type: "removeSite", domain: "facebook.com" },
+    ]) {
+      const bg = setup(structuredClone(running));
+      const result = await bg.handleMessage(command, POPUP);
+      expect(result, command.type).toMatchObject({
+        ok: false,
+        error: { code: "SESSION_ACTIVE" },
+      });
+      expect(storage.saves).toBe(0);
+      expect(calls).toEqual([]);
+      expect(await bg.handleMessage({ type: "getState" }, POPUP)).toEqual({
+        ok: true,
+        state: running,
+      });
+    }
+  });
+
+  it("§4: refuses to start a second session and leaves the running one as it was", async () => {
+    const bg = setup(structuredClone(running));
+    expect(
+      await bg.handleMessage({ type: "startSession", minutes: "90" }, POPUP),
+    ).toMatchObject({ ok: false, error: { code: "SESSION_ACTIVE" } });
+    expect(calls).toEqual([]);
+    expect(alarms.sessionEnd).toBeNull();
+  });
+});
