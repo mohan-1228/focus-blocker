@@ -1,6 +1,6 @@
 // The worker's message handling, with fake storage and logging (architecture §1, §4 trust boundary).
 import { describe, expect, it } from "vitest";
-import { createBackground } from "../../src/background/background";
+import { createBackground, RETRY_MS } from "../../src/background/background";
 import { FakeAlarms, FakeRules, FakeTabs } from "../fakes/chrome";
 import { FakeLog } from "../fakes/log";
 import { FakeStorage } from "../fakes/storage";
@@ -18,9 +18,12 @@ let alarms: FakeAlarms;
 let tabs: FakeTabs;
 /** Every adapter call, in order, across storage, rules, alarms and tabs. */
 let calls: string[];
+/** The fake clock's time (ms); setup resets it, a test may move it forward. */
+let clockNow: number;
 
 function setup(raw?: unknown) {
   calls = [];
+  clockNow = NOW;
   storage = new FakeStorage(raw);
   storage.calls = calls;
   log = new FakeLog();
@@ -33,7 +36,7 @@ function setup(raw?: unknown) {
     alarms,
     tabs,
     log,
-    clock: { now: () => NOW },
+    clock: { now: () => clockNow },
     extensionId: EXTENSION_ID,
     popupUrl: POPUP_URL,
   });
@@ -110,7 +113,9 @@ describe("background: starting a session (S1)", () => {
     expect(
       await bg.handleMessage({ type: "startSession", minutes: "25" }, POPUP),
     ).toEqual({ ok: true, state: { ...listed, session } });
+    // Settle first (§7): with no session, a possible stray rule is removed before the start.
     expect(calls).toEqual([
+      "removeBlockRule",
       "setBlockRule",
       "save",
       "createSessionEnd",
@@ -132,7 +137,7 @@ describe("background: starting a session (S1)", () => {
     expect(
       await bg.handleMessage({ type: "startSession", minutes: "241" }, POPUP),
     ).toMatchObject({ ok: false, error: { code: "INVALID_DURATION" } });
-    expect(calls).toEqual([]);
+    expect(calls).toEqual(["removeBlockRule"]);
     expect(storage.raw).toEqual(listed);
   });
 
@@ -141,7 +146,7 @@ describe("background: starting a session (S1)", () => {
     expect(
       await bg.handleMessage({ type: "startSession", minutes: "25" }, POPUP),
     ).toMatchObject({ ok: false, error: { code: "EMPTY_LIST" } });
-    expect(calls).toEqual([]);
+    expect(calls).toEqual(["removeBlockRule"]);
   });
 });
 
@@ -362,7 +367,7 @@ describe("background: a failed start leaves nothing behind (#10)", () => {
       ok: false,
       error: { code: "BLOCKING_FAILED" },
     });
-    expect(calls).toEqual(["setBlockRule"]);
+    expect(calls).toEqual(["removeBlockRule", "setBlockRule"]);
     expect(rules.domains).toBeNull();
     expect(storage.raw).toEqual(stored);
     expect(alarms.sessionEnd).toBeNull();
@@ -382,7 +387,12 @@ describe("background: a failed start leaves nothing behind (#10)", () => {
       ok: false,
       error: { code: "START_FAILED" },
     });
-    expect(calls).toEqual(["setBlockRule", "save", "removeBlockRule"]);
+    expect(calls).toEqual([
+      "removeBlockRule",
+      "setBlockRule",
+      "save",
+      "removeBlockRule",
+    ]);
     expect(rules.domains).toBeNull();
     expect(storage.raw).toEqual(stored);
     expect(alarms.sessionEnd).toBeNull();
@@ -398,6 +408,7 @@ describe("background: a failed start leaves nothing behind (#10)", () => {
       error: { code: "START_FAILED" },
     });
     expect(calls).toEqual([
+      "removeBlockRule",
       "setBlockRule",
       "save",
       "createSessionEnd",
@@ -412,7 +423,8 @@ describe("background: a failed start leaves nothing behind (#10)", () => {
   it("D12: removing the rule fails during rollback → still START_FAILED, failure logged", async () => {
     const bg = setup(stored);
     storage.failNextSave = new Error("disk full");
-    rules.failNextRemove = new Error("remove refused");
+    // The 1st removal is settle's stray-rule cleanup; the 2nd is the rollback's.
+    rules.failRemoveNumber = { number: 2, error: new Error("remove refused") };
     expect(await bg.handleMessage(start, POPUP)).toMatchObject({
       ok: false,
       error: { code: "START_FAILED" },
@@ -441,7 +453,13 @@ describe("background: a failed start leaves nothing behind (#10)", () => {
       ok: false,
       error: { code: "START_FAILED" },
     });
-    expect(calls).toEqual(["setBlockRule", "save", "createSessionEnd", "save"]);
+    expect(calls).toEqual([
+      "removeBlockRule",
+      "setBlockRule",
+      "save",
+      "createSessionEnd",
+      "save",
+    ]);
     expect(rules.domains).toEqual(["private-diary.com"]);
     expect(log.entries).toEqual([
       {
@@ -460,9 +478,10 @@ describe("background: a failed start leaves nothing behind (#10)", () => {
   it("D12: rollback logs only error types, never the domains or error messages", async () => {
     const bg = setup(stored);
     storage.failNextSave = new TypeError("could not save private-diary.com");
-    rules.failNextRemove = new RangeError(
-      "could not unblock private-diary.com",
-    );
+    rules.failRemoveNumber = {
+      number: 2,
+      error: new RangeError("could not unblock private-diary.com"),
+    };
     await bg.handleMessage(start, POPUP);
     expect(log.text()).toContain("RangeError");
     expect(log.text()).not.toContain("private-diary.com");
@@ -500,6 +519,7 @@ describe("background: tabs already open when a session starts (S2.4)", () => {
     expect(await bg.handleMessage(start, POPUP)).toMatchObject({ ok: true });
     expect(tabs.reloaded).toEqual([1, 2]);
     expect(calls).toEqual([
+      "removeBlockRule",
       "setBlockRule",
       "save",
       "createSessionEnd",
@@ -604,5 +624,280 @@ describe("background: the lock while a session is active (S3)", () => {
     ).toMatchObject({ ok: false, error: { code: "SESSION_ACTIVE" } });
     expect(calls).toEqual([]);
     expect(alarms.sessionEnd).toBeNull();
+  });
+});
+
+describe("background: sessions end and survive restarts (S5, #13)", () => {
+  const list = ["facebook.com"];
+  const withSession = (endsAt: number) => ({
+    schemaVersion: 1,
+    blockList: list,
+    session: { startedAt: endsAt - 25 * MINUTE, endsAt },
+  });
+  const ended = { schemaVersion: 1, blockList: list, session: null };
+
+  /** A setup where rule 1 and the alarm are in place, as a running session leaves them. */
+  function setupRunning(raw: unknown, endsAt: number) {
+    const bg = setup(raw);
+    rules.domains = [...list];
+    alarms.sessionEnd = endsAt;
+    return bg;
+  }
+
+  it("S5.2: the session-end alarm ends an expired session: rule removed, then alarm cleared, then saved", async () => {
+    const endsAt = NOW;
+    const bg = setupRunning(withSession(endsAt), endsAt);
+    await bg.onAlarm("session-end");
+    expect(calls).toEqual(["removeBlockRule", "clearSessionEnd", "save"]);
+    expect(rules.domains).toBeNull();
+    expect(alarms.sessionEnd).toBeNull();
+    expect(storage.raw).toEqual(ended);
+  });
+
+  it("§7: an alarm that fires before the end time ends nothing and re-arms itself for the end time", async () => {
+    const endsAt = NOW + MINUTE;
+    const bg = setupRunning(withSession(endsAt), endsAt);
+    alarms.sessionEnd = null; // Chrome's alarm is one-shot: once fired, it is gone
+    await bg.onAlarm("session-end");
+    expect(calls).toEqual(["createSessionEnd"]);
+    expect(alarms.sessionEnd).toBe(endsAt);
+    expect(rules.domains).toEqual(list);
+  });
+
+  it("§7: ignores alarms it doesn't own", async () => {
+    const bg = setupRunning(withSession(NOW - MINUTE), NOW - MINUTE);
+    await bg.onAlarm("something-else");
+    expect(calls).toEqual([]);
+  });
+
+  it("D17: a command finds an expired session, ends it first, then succeeds", async () => {
+    const bg = setupRunning(withSession(NOW - MINUTE), NOW - MINUTE);
+    expect(
+      await bg.handleMessage({ type: "addSite", input: "x.com" }, POPUP),
+    ).toEqual({ ok: true, state: { ...ended, blockList: [...list, "x.com"] } });
+    expect(calls).toEqual([
+      "removeBlockRule",
+      "clearSessionEnd",
+      "save",
+      "save",
+    ]);
+    expect(rules.domains).toBeNull();
+  });
+
+  it("S5.2: opening the popup (getState) after the end time clears the session and unblocks", async () => {
+    const bg = setupRunning(withSession(NOW - MINUTE), NOW - MINUTE);
+    expect(await bg.handleMessage({ type: "getState" }, POPUP)).toEqual({
+      ok: true,
+      state: ended,
+    });
+    expect(rules.domains).toBeNull();
+  });
+
+  it("§7: a new session can start right after an expired one is ended", async () => {
+    const bg = setupRunning(withSession(NOW - MINUTE), NOW - MINUTE);
+    expect(
+      await bg.handleMessage({ type: "startSession", minutes: "25" }, POPUP),
+    ).toMatchObject({ ok: true });
+    expect(calls.slice(0, 3)).toEqual([
+      "removeBlockRule",
+      "clearSessionEnd",
+      "save",
+    ]);
+    expect(rules.domains).toEqual(list);
+    expect(alarms.sessionEnd).toBe(NOW + 25 * MINUTE);
+  });
+
+  it("D13: removing the rule fails while ending → the end stops there, is logged, the session stays expired; the next task finishes it", async () => {
+    const bg = setupRunning(withSession(NOW - MINUTE), NOW - MINUTE);
+    rules.failNextRemove = new Error("remove refused");
+    await bg.onAlarm("session-end");
+    expect(calls).toEqual(["removeBlockRule", "createSessionEnd"]);
+    expect(alarms.sessionEnd).toBe(NOW + RETRY_MS);
+    expect(storage.raw).toEqual(withSession(NOW - MINUTE));
+    expect(rules.domains).toEqual(list);
+    expect(log.entries).toEqual([
+      {
+        level: "error",
+        message: "Settling the session failed",
+        details: { step: "removeBlockRule", error: "Error" },
+      },
+    ]);
+
+    await bg.handleMessage({ type: "getState" }, POPUP);
+    expect(storage.raw).toEqual(ended);
+    expect(rules.domains).toBeNull();
+    expect(alarms.sessionEnd).toBeNull();
+  });
+
+  it("D13: a failed end is retried by the re-armed alarm a minute later, with no other task needed", async () => {
+    const bg = setupRunning(withSession(NOW - MINUTE), NOW - MINUTE);
+    rules.failNextRemove = new Error("remove refused");
+    await bg.onAlarm("session-end");
+    expect(alarms.sessionEnd).toBe(NOW + RETRY_MS);
+
+    clockNow = NOW + RETRY_MS;
+    await bg.onAlarm("session-end");
+    expect(storage.raw).toEqual(ended);
+    expect(rules.domains).toBeNull();
+    expect(alarms.sessionEnd).toBeNull();
+  });
+
+  it("D13: if re-arming the retry alarm fails too, that is logged by step and error type", async () => {
+    const bg = setupRunning(withSession(NOW - MINUTE), NOW - MINUTE);
+    rules.failNextRemove = new Error("remove refused");
+    alarms.failNextCreate = new RangeError("create refused");
+    await bg.onAlarm("session-end");
+    expect(storage.raw).toEqual(withSession(NOW - MINUTE));
+    expect(log.entries).toEqual([
+      {
+        level: "error",
+        message: "Settling the session failed",
+        details: { step: "removeBlockRule", error: "Error" },
+      },
+      {
+        level: "error",
+        message: "Re-arming the session-end alarm failed",
+        details: { step: "createSessionEnd", error: "RangeError" },
+      },
+    ]);
+  });
+
+  it("D13: a later end step failing also stops the end and keeps the session expired, never a session without a rule", async () => {
+    const bg = setupRunning(withSession(NOW - MINUTE), NOW - MINUTE);
+    alarms.failNextClear = new Error("clear refused");
+    await bg.onAlarm("session-end");
+    expect(calls).toEqual([
+      "removeBlockRule",
+      "clearSessionEnd",
+      "createSessionEnd",
+    ]);
+    expect(alarms.sessionEnd).toBe(NOW + RETRY_MS);
+    expect(storage.raw).toEqual(withSession(NOW - MINUTE));
+    expect(log.entries).toEqual([
+      {
+        level: "error",
+        message: "Settling the session failed",
+        details: { step: "clearSessionEnd", error: "Error" },
+      },
+    ]);
+  });
+
+  it("D13: a failed settle doesn't block the command: the add still succeeds, and the session is treated as over", async () => {
+    const bg = setupRunning(withSession(NOW - MINUTE), NOW - MINUTE);
+    rules.failNextRemove = new Error("remove refused");
+    expect(
+      await bg.handleMessage({ type: "addSite", input: "x.com" }, POPUP),
+    ).toMatchObject({ ok: true });
+  });
+
+  it("D13: a start after a failed settle replaces the expired session with the new one", async () => {
+    const bg = setupRunning(withSession(NOW - MINUTE), NOW - MINUTE);
+    rules.failNextRemove = new Error("remove refused");
+    expect(
+      await bg.handleMessage({ type: "startSession", minutes: "25" }, POPUP),
+    ).toMatchObject({ ok: true });
+    expect(storage.raw).toEqual({
+      ...ended,
+      session: { startedAt: NOW, endsAt: NOW + 25 * MINUTE },
+    });
+    expect(rules.domains).toEqual(list);
+    expect(alarms.sessionEnd).toBe(NOW + 25 * MINUTE);
+  });
+
+  it("D12: with no session, any task removes a stray rule left by a killed start", async () => {
+    const bg = setup(ended);
+    rules.domains = [...list];
+    await bg.handleMessage({ type: "getState" }, POPUP);
+    expect(calls).toEqual(["removeBlockRule"]);
+    expect(rules.domains).toBeNull();
+  });
+
+  it("D12: a failed stray-rule removal is logged by error type only, and the command still answers", async () => {
+    const bg = setup(ended);
+    rules.failNextRemove = new TypeError("could not unblock facebook.com");
+    expect(await bg.handleMessage({ type: "getState" }, POPUP)).toEqual({
+      ok: true,
+      state: ended,
+    });
+    expect(log.text()).toContain("TypeError");
+    expect(log.text()).not.toContain("facebook.com");
+  });
+
+  it("S5.1: reconcile puts the rule and the alarm back for an active session (Chrome restarted or the extension was re-enabled)", async () => {
+    const endsAt = NOW + 30 * MINUTE;
+    const bg = setup(withSession(endsAt)); // the rule and alarm were lost
+    await bg.reconcile();
+    expect(calls).toEqual(["setBlockRule", "createSessionEnd"]);
+    expect(rules.domains).toEqual(list);
+    expect(alarms.sessionEnd).toBe(endsAt);
+    expect(storage.saves).toBe(0);
+  });
+
+  it("S5.2 / D9: reconcile after the end time passed while Chrome was closed ends the session", async () => {
+    const bg = setupRunning(withSession(NOW - 60 * MINUTE), NOW - 60 * MINUTE);
+    await bg.reconcile();
+    expect(calls).toEqual(["removeBlockRule", "clearSessionEnd", "save"]);
+    expect(storage.raw).toEqual(ended);
+    expect(rules.domains).toBeNull();
+  });
+
+  it("D12: reconcile with no session removes a stray rule and sets nothing", async () => {
+    const bg = setup(ended);
+    rules.domains = [...list];
+    await bg.reconcile();
+    expect(calls).toEqual(["removeBlockRule"]);
+    expect(rules.domains).toBeNull();
+  });
+
+  it("S5.1: reconcile is idempotent: running it twice leaves the same rule and alarm", async () => {
+    const endsAt = NOW + 30 * MINUTE;
+    const bg = setup(withSession(endsAt));
+    await bg.reconcile();
+    await bg.reconcile();
+    expect(rules.domains).toEqual(list);
+    expect(alarms.sessionEnd).toBe(endsAt);
+  });
+
+  it("S5.1: a failed reconcile step is logged by step and error type, never crashes the worker", async () => {
+    const bg = setup(withSession(NOW + 30 * MINUTE));
+    rules.failNextSet = new Error("rule rejected");
+    await expect(bg.reconcile()).resolves.toBeUndefined();
+    expect(log.entries).toEqual([
+      {
+        level: "error",
+        message: "Restoring the session failed",
+        details: { step: "setBlockRule", error: "Error" },
+      },
+    ]);
+  });
+
+  it("§7: the alarm, reconcile and a command run one at a time, so the session ends exactly once", async () => {
+    const bg = setupRunning(withSession(NOW - MINUTE), NOW - MINUTE);
+    await Promise.all([
+      bg.onAlarm("session-end"),
+      bg.reconcile(),
+      bg.handleMessage({ type: "getState" }, POPUP),
+    ]);
+    // The first task ends the session; the later two find no session and only clear a stray rule.
+    expect(calls).toEqual([
+      "removeBlockRule",
+      "clearSessionEnd",
+      "save",
+      "removeBlockRule",
+      "removeBlockRule",
+    ]);
+    expect(storage.raw).toEqual(ended);
+  });
+
+  it("D11: a stored session longer than 240 minutes is reset on load, so it can't lock the list", async () => {
+    const bg = setup({
+      schemaVersion: 1,
+      blockList: list,
+      session: { startedAt: NOW - MINUTE, endsAt: NOW + 10_000 * MINUTE },
+    });
+    expect(
+      await bg.handleMessage({ type: "addSite", input: "x.com" }, POPUP),
+    ).toMatchObject({ ok: true });
+    expect(log.text()).toContain("Stored session was invalid");
   });
 });

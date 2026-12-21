@@ -4,10 +4,12 @@
 //
 // The rule here is hard-coded and installed through the service worker: test-only setup that is
 // never shipped. Real sessions install the same shape of rule in issue #11 (architecture §6).
+// It uses id 99, not the extension's rule 1: with no session, the worker removes rule 1 as a stray
+// rule (D12, #13), so a hand-installed rule 1 would race its start-up cleanup.
 import { expect, test } from "./fixtures";
 
 const BLOCK_RULE = {
-  id: 1,
+  id: 99,
   priority: 1,
   action: { type: "block" },
   condition: {
