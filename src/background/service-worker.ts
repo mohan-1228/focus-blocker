@@ -3,6 +3,7 @@ import { chromeAlarms } from "../adapters/alarms";
 import { systemClock } from "../adapters/clock";
 import { chromeRules } from "../adapters/rules";
 import { chromeStorage } from "../adapters/storage";
+import { chromeTabs } from "../adapters/tabs";
 import { createBackground } from "./background";
 import { createMessageListener } from "./listener";
 
@@ -10,6 +11,7 @@ const background = createBackground({
   storage: chromeStorage,
   rules: chromeRules,
   alarms: chromeAlarms,
+  tabs: chromeTabs,
   log: console,
   clock: systemClock,
   extensionId: chrome.runtime.id,

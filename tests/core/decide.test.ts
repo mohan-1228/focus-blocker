@@ -147,7 +147,7 @@ describe("decide: getState", () => {
 });
 
 describe("decide: startSession", () => {
-  it("S1.1: starts a session ending after the minutes and plans rule → save → alarm, in that order", () => {
+  it("S1.1 / S2.4: starts a session ending after the minutes and plans rule → save → alarm → reload tabs, in that order", () => {
     const current = state(["facebook.com", "instagram.com"]);
     const result = decide(
       current,
@@ -163,6 +163,7 @@ describe("decide: startSession", () => {
         { type: "setBlockRule", domains: ["facebook.com", "instagram.com"] },
         { type: "save", state: next },
         { type: "createSessionEnd", when: session.endsAt },
+        { type: "reloadTabs", domains: ["facebook.com", "instagram.com"] },
       ],
     });
   });

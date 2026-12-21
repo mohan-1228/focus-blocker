@@ -1,6 +1,7 @@
-// normalizeDomain: the single validator of typed domains (architecture §5).
+// normalizeDomain: the single validator of typed domains, and urlMatchesList: which open tabs a
+// session must reload (architecture §5).
 import { describe, expect, it } from "vitest";
-import { normalizeDomain } from "../../src/core/domain";
+import { normalizeDomain, urlMatchesList } from "../../src/core/domain";
 
 describe("normalizeDomain", () => {
   it("S4.1: saves ' https://WWW.Instagram.com/ ' as instagram.com", () => {
@@ -101,5 +102,62 @@ describe("normalizeDomain", () => {
     expect(normalizeDomain("facebook.com/groups/123?ref=home#top")).toBe(
       "facebook.com",
     );
+  });
+});
+
+describe("urlMatchesList", () => {
+  const list = ["facebook.com", "instagram.com"];
+
+  it("S2.1: matches a listed domain, its www. form, paths and other subdomains", () => {
+    for (const url of [
+      "https://facebook.com/",
+      "https://www.facebook.com/x",
+      "http://m.facebook.com/groups?x=1#top",
+      "https://a.b.instagram.com/",
+    ]) {
+      expect(urlMatchesList(url, list), url).toBe(true);
+    }
+  });
+
+  it("S2.1: ignores the port, letter case and a trailing dot, as the blocking rule does", () => {
+    for (const url of [
+      "http://facebook.com:8080/",
+      "https://FACEBOOK.com/",
+      "https://facebook.com./",
+    ]) {
+      expect(urlMatchesList(url, list), url).toBe(true);
+    }
+  });
+
+  it("S2.2: does not match look-alike hosts or unlisted sites", () => {
+    for (const url of [
+      "https://notfacebook.com/",
+      "https://facebook.com.evil.com/",
+      "https://facebook.co/",
+      "https://user@facebook.com.evil.com/",
+      "https://facebook.com@evil.com/",
+      "https://example.com/facebook.com",
+      "https://example.com/?u=https://facebook.com",
+    ]) {
+      expect(urlMatchesList(url, list), url).toBe(false);
+    }
+  });
+
+  it("S2.4: returns false, never throws, for non-web pages, malformed URLs and a missing URL", () => {
+    for (const url of [
+      "chrome://extensions",
+      "about:blank",
+      "chrome-extension://abcdefghijklmnop/popup/popup.html",
+      "file:///Users/me/facebook.com.html",
+      "not a url",
+      "",
+      undefined,
+    ]) {
+      expect(urlMatchesList(url, list), String(url)).toBe(false);
+    }
+  });
+
+  it("S2.3: an empty list matches nothing", () => {
+    expect(urlMatchesList("https://facebook.com/", [])).toBe(false);
   });
 });
