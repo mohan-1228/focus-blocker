@@ -1,6 +1,7 @@
 // MV3 service worker entry: wires the real Chrome adapters into createBackground.
 import { chromeAlarms } from "../adapters/alarms";
 import { systemClock } from "../adapters/clock";
+import { chromeNotifier } from "../adapters/notifier";
 import { chromeRules } from "../adapters/rules";
 import { chromeStorage } from "../adapters/storage";
 import { chromeTabs } from "../adapters/tabs";
@@ -12,6 +13,7 @@ const background = createBackground({
   rules: chromeRules,
   alarms: chromeAlarms,
   tabs: chromeTabs,
+  notifier: chromeNotifier,
   log: console,
   clock: systemClock,
   extensionId: chrome.runtime.id,

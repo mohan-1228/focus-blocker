@@ -14,7 +14,7 @@ const withSession = (endsAt: number): State => ({
 });
 
 describe("settle", () => {
-  it("S5.2: ends an expired session: remove the rule, then clear the alarm, then save no session", () => {
+  it("S5.2: ends an expired session: remove the rule, then clear the alarm, then save no session (silently, ended 5 min ago)", () => {
     const expired = withSession(NOW - 5 * MINUTE);
     const ended = { ...expired, session: null };
     expect(settle(expired, NOW)).toEqual({
@@ -25,6 +25,27 @@ describe("settle", () => {
         { type: "save", state: ended },
       ],
     });
+  });
+
+  it("S6.2 / D8: a session that just ended also notifies, as the last step after saving", () => {
+    for (const endsAt of [NOW, NOW - MINUTE, NOW - 2 * MINUTE]) {
+      const expired = withSession(endsAt);
+      const ended = { ...expired, session: null };
+      expect(settle(expired, NOW)).toEqual({
+        state: ended,
+        plan: [
+          { type: "removeBlockRule" },
+          { type: "clearSessionEnd" },
+          { type: "save", state: ended },
+          { type: "notify" },
+        ],
+      });
+    }
+  });
+
+  it("D8 / Q7: a session that ended more than 2 minutes ago ends silently", () => {
+    const plan = settle(withSession(NOW - 2 * MINUTE - 1), NOW).plan;
+    expect(plan.map((step) => step.type)).not.toContain("notify");
   });
 
   it("§3: a session exactly at its end time is expired and ends", () => {

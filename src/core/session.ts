@@ -33,3 +33,25 @@ export function sessionFor(now: number, minutes: number): Session {
 export function isActive(session: Session | null, now: number): boolean {
   return session !== null && now < session.endsAt;
 }
+
+/** How long after a session's end its "Session complete" notification still makes sense (D8). */
+export const NOTIFY_WINDOW_MS = 2 * MINUTE_MS;
+
+/**
+ * True if a session that ended at `endsAt` should still announce it at `now`: within 2 minutes,
+ * boundary included. A session that ended long ago (Chrome was closed) ends silently (Q7).
+ */
+export function shouldNotify(endsAt: number, now: number): boolean {
+  return now - endsAt <= NOTIFY_WINDOW_MS;
+}
+
+/**
+ * The time left as mm:ss, minutes unbounded ("240:00", Q8). A part second rounds up, so it reads
+ * 00:00 only once the session is over; a negative time reads 00:00.
+ */
+export function formatRemaining(ms: number): string {
+  const seconds = Number.isFinite(ms) ? Math.max(0, Math.ceil(ms / 1_000)) : 0;
+  const minutes = Math.floor(seconds / 60);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${pad(minutes)}:${pad(seconds % 60)}`;
+}

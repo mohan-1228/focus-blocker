@@ -278,6 +278,7 @@ test("S5.2: the session-end alarm wakes a stopped worker, which ends the session
     session: null,
     ruleDomains: null,
     alarmAt: null,
+    notifications: 1, // S6.2 / D8: ended by the alarm, so exactly one "Session complete"
   });
 });
 

@@ -1,6 +1,7 @@
 // In-memory stand-ins for the block rule, alarm and tabs adapters. Each records its calls into a shared
 // log, so tests can check the order of steps across adapters (architecture §4 start order), and
 // each can be told to fail once, so tests can check rollback (#10) and settle retries (#13).
+import type { NotifierPort } from "../../src/adapters/notifier";
 import type { AlarmsPort } from "../../src/adapters/alarms";
 import type { RulesPort } from "../../src/adapters/rules";
 import type { OpenTab, TabsPort } from "../../src/adapters/tabs";
@@ -92,5 +93,22 @@ export class FakeTabs implements TabsPort {
     this.calls.push("reloadTab");
     if (this.failReloads.has(id)) throw new Error(`tab ${id} is gone`);
     this.reloaded.push(id);
+  }
+}
+
+export class FakeNotifier implements NotifierPort {
+  /** How many "Session complete" notifications were shown. */
+  shown = 0;
+  /** If set, the next sessionComplete() throws this once and shows nothing. */
+  failNext: Error | null = null;
+
+  constructor(private readonly calls: string[]) {}
+
+  async sessionComplete(): Promise<void> {
+    this.calls.push("notify");
+    const error = this.failNext;
+    this.failNext = null;
+    if (error) throw error;
+    this.shown += 1;
   }
 }

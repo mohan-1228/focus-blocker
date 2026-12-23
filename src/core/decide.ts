@@ -12,7 +12,7 @@ import {
 import { MAX_DOMAINS, type State } from "./state";
 
 /**
- * One step for the worker to run, carrying all the data it needs (#14 adds notify). Rollback of a
+ * One step for the worker to run, carrying all the data it needs. Rollback of a
  * failed command plan is the shell's job: it undoes the effects it already ran (architecture §4,
  * #10). A settle plan is never rolled back: it stops and is retried by the next task (§7).
  */
@@ -21,9 +21,10 @@ export type Effect =
   | { type: "save"; state: State }
   | { type: "createSessionEnd"; when: number }
   | { type: "reloadTabs"; domains: string[] }
-  // Planned by settle() when a session ends or a stray rule may be left (#13, architecture §7).
+  // Planned by settle() when a session ends or a stray rule may be left (#13, #14, architecture §7).
   | { type: "removeBlockRule" }
-  | { type: "clearSessionEnd" };
+  | { type: "clearSessionEnd" }
+  | { type: "notify" };
 
 export type Decision =
   { ok: true; state: State; plan: Effect[] } | { ok: false; error: CoreError };
