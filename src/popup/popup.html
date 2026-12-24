@@ -14,7 +14,8 @@
       <!-- Not a live region: announcing every second would drown out everything else. -->
       <p id="countdown" hidden></p>
       <!-- Disabled as a whole during a session (S3), so every control inside is locked, even new ones. -->
-      <fieldset id="controls">
+      <!-- Starts disabled: the script enables it once the worker's first answer arrives. -->
+      <fieldset id="controls" disabled>
         <div class="row" id="presets">
           <button type="button" data-minutes="25">Start 25 min</button>
           <button type="button" data-minutes="50">Start 50 min</button>

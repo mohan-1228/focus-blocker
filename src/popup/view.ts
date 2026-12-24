@@ -68,6 +68,14 @@ export function isLocked(model: PopupModel, now: number): boolean {
   return isActive(model.state?.session ?? null, now);
 }
 
+/**
+ * True while the popup's controls must be off: before the worker's first answer (a click then
+ * would be dropped by the one-command-at-a-time guard, #8) and while a session is active (S3).
+ */
+export function controlsDisabled(model: PopupModel, now: number): boolean {
+  return model.state === null || isLocked(model, now);
+}
+
 /** What to say about the session: SESSION_TEXT while one is active at `now`, otherwise null. */
 export function sessionText(model: PopupModel, now: number): string | null {
   return isLocked(model, now) ? SESSION_TEXT : null;

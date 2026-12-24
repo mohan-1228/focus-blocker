@@ -8,6 +8,7 @@ import {
   SESSION_TEXT,
   applyReply,
   initialModel,
+  controlsDisabled,
   countdownText,
   incognitoWarning,
   isLocked,
@@ -264,5 +265,33 @@ describe("popup: the Incognito warning (S13)", () => {
 
   it("S13: no warning while Chrome's answer isn't known (before it answers, or if asking failed)", () => {
     expect(incognitoWarning(null)).toBeNull();
+  });
+});
+
+describe("popup: controls before the first answer (#8, S4)", () => {
+  it("#8: every control is disabled until the worker's first answer, so an early click is never silently dropped", () => {
+    expect(controlsDisabled(initialModel, NOW)).toBe(true);
+  });
+
+  it("#8: no answer at all keeps them disabled; the error says to reopen the popup", () => {
+    expect(controlsDisabled(applyReply(initialModel, undefined), NOW)).toBe(
+      true,
+    );
+  });
+
+  it("S4: once the state has arrived and no session runs, the controls are enabled", () => {
+    expect(controlsDisabled(applyReply(initialModel, ok([])), NOW)).toBe(false);
+  });
+
+  it("S3: during a session they stay disabled", () => {
+    const running = applyReply(initialModel, {
+      ok: true,
+      state: {
+        schemaVersion: 1,
+        blockList: ["facebook.com"],
+        session: { startedAt: NOW, endsAt: NOW + 25 * MINUTE },
+      },
+    });
+    expect(controlsDisabled(running, NOW)).toBe(true);
   });
 });
