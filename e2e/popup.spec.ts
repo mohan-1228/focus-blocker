@@ -216,3 +216,58 @@ test("#8: the error is announced from an always-present alert and tied to the in
   await expect(page.getByRole("alert")).toBeEmpty();
   await expect(input).not.toHaveAttribute("aria-invalid", "true");
 });
+
+/** Longer than two of the popup's 1-second ticks, to prove a tick changes nothing. */
+const TWO_TICKS_MS = 2_500;
+
+/** How many times the alert changed since the observer in the test below started counting. */
+function readAlertChanges(page: Page): Promise<number> {
+  return page.evaluate(
+    () => (window as unknown as { alertChanges: number }).alertChanges,
+  );
+}
+
+test("#8 / S6: an error is announced once, not again on every countdown tick, and its field stays marked invalid", async ({
+  context,
+  extensionId,
+  serviceWorker,
+}) => {
+  const page = await openPopup({ context, extensionId, serviceWorker }, []);
+  const input = page.getByLabel("Site to block");
+  await input.fill("hello");
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(page.getByRole("alert")).toHaveText(/Enter a website/);
+
+  // Count every change to the alert from now on: each one is a new announcement.
+  await page.evaluate(() => {
+    const counter = window as unknown as { alertChanges: number };
+    counter.alertChanges = 0;
+    new MutationObserver(() => (counter.alertChanges += 1)).observe(
+      document.getElementById("error")!,
+      { childList: true, characterData: true, subtree: true },
+    );
+  });
+  await page.waitForTimeout(TWO_TICKS_MS);
+  expect(await readAlertChanges(page)).toBe(0);
+  await expect(page.getByRole("alert")).toHaveText(/Enter a website/);
+  await expect(input).toHaveAttribute("aria-invalid", "true");
+
+  // The same error from a new click is still announced again.
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await expect.poll(() => readAlertChanges(page)).toBeGreaterThan(0);
+  await expect(page.getByRole("alert")).toHaveText(/Enter a website/);
+});
+
+test("#8 / S6: keyboard focus on a Remove button survives the countdown ticks", async ({
+  context,
+  extensionId,
+  serviceWorker,
+}) => {
+  const page = await openPopup({ context, extensionId, serviceWorker }, [
+    "facebook.com",
+  ]);
+  const remove = page.getByRole("button", { name: "Remove facebook.com" });
+  await remove.focus();
+  await page.waitForTimeout(TWO_TICKS_MS);
+  await expect(remove).toBeFocused();
+});
