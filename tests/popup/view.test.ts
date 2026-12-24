@@ -3,11 +3,14 @@
 import { describe, expect, it } from "vitest";
 import {
   EMPTY_TEXT,
+  INCOGNITO_TEXT,
   NO_ANSWER_TEXT,
   SESSION_TEXT,
   applyReply,
   initialModel,
+  controlsDisabled,
   countdownText,
+  incognitoWarning,
   isLocked,
   needsRefresh,
   replyErrorCode,
@@ -243,5 +246,52 @@ describe("popup: the countdown (S6)", () => {
     expect(
       needsRefresh(applyReply(initialModel, ok(["facebook.com"])), NOW),
     ).toBe(false);
+  });
+});
+
+describe("popup: the Incognito warning (S13)", () => {
+  it('S13.1: not allowed in Incognito → a warning that says how to turn on "Allow in Incognito"', () => {
+    const warning = incognitoWarning(false);
+    expect(warning).toBe(INCOGNITO_TEXT);
+    expect(warning).toContain("Incognito windows aren't blocked");
+    expect(warning).toContain("chrome://extensions");
+    expect(warning).toContain("Details");
+    expect(warning).toContain("Allow in Incognito");
+  });
+
+  it("S13.2: allowed in Incognito → no warning", () => {
+    expect(incognitoWarning(true)).toBeNull();
+  });
+
+  it("S13: no warning while Chrome's answer isn't known (before it answers, or if asking failed)", () => {
+    expect(incognitoWarning(null)).toBeNull();
+  });
+});
+
+describe("popup: controls before the first answer (#8, S4)", () => {
+  it("#8: every control is disabled until the worker's first answer, so an early click is never silently dropped", () => {
+    expect(controlsDisabled(initialModel, NOW)).toBe(true);
+  });
+
+  it("#8: no answer at all keeps them disabled; the error says to reopen the popup", () => {
+    expect(controlsDisabled(applyReply(initialModel, undefined), NOW)).toBe(
+      true,
+    );
+  });
+
+  it("S4: once the state has arrived and no session runs, the controls are enabled", () => {
+    expect(controlsDisabled(applyReply(initialModel, ok([])), NOW)).toBe(false);
+  });
+
+  it("S3: during a session they stay disabled", () => {
+    const running = applyReply(initialModel, {
+      ok: true,
+      state: {
+        schemaVersion: 1,
+        blockList: ["facebook.com"],
+        session: { startedAt: NOW, endsAt: NOW + 25 * MINUTE },
+      },
+    });
+    expect(controlsDisabled(running, NOW)).toBe(true);
   });
 });

@@ -66,3 +66,13 @@ label {
   border: 0;
   min-width: 0;
 }
+
+/* Amber on light amber: about 8:1 contrast, above WCAG AA. */
+#incognito {
+  margin: 0 0 12px;
+  padding: 8px;
+  border-radius: 4px;
+  background: #fef3c7;
+  color: #713f12;
+  font-size: 0.85rem;
+}

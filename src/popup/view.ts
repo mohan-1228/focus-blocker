@@ -21,6 +21,8 @@ export type PopupView = {
 
 export const EMPTY_TEXT = "No sites on your block list yet.";
 export const SESSION_TEXT = "A study session is running.";
+export const INCOGNITO_TEXT =
+  'Incognito windows aren\'t blocked. To fix this, open chrome://extensions, click Details on Focus Blocker, and turn on "Allow in Incognito".';
 export const NO_ANSWER_TEXT =
   "Couldn't reach Focus Blocker. Close and reopen the popup.";
 
@@ -47,6 +49,15 @@ export function view(model: PopupModel): PopupView {
   };
 }
 
+/**
+ * The Incognito warning (S13, architecture §8): shown only when Chrome says the extension isn't
+ * allowed in Incognito. `allowed` is null until Chrome answers or if asking failed: no warning then,
+ * rather than a false alarm.
+ */
+export function incognitoWarning(allowed: boolean | null): string | null {
+  return allowed === false ? INCOGNITO_TEXT : null;
+}
+
 /** The error code of a rejection, or null for a success or a missing/malformed reply. */
 export function replyErrorCode(reply: unknown): ErrorCode | null {
   return isResult(reply) && !reply.ok ? reply.error.code : null;
@@ -55,6 +66,14 @@ export function replyErrorCode(reply: unknown): ErrorCode | null {
 /** True while the last known state has an active session at `now`: start and list edits are off. */
 export function isLocked(model: PopupModel, now: number): boolean {
   return isActive(model.state?.session ?? null, now);
+}
+
+/**
+ * True while the popup's controls must be off: before the worker's first answer (a click then
+ * would be dropped by the one-command-at-a-time guard, #8) and while a session is active (S3).
+ */
+export function controlsDisabled(model: PopupModel, now: number): boolean {
+  return model.state === null || isLocked(model, now);
 }
 
 /** What to say about the session: SESSION_TEXT while one is active at `now`, otherwise null. */

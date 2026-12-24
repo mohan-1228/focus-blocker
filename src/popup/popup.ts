@@ -3,7 +3,9 @@ import { errorType } from "../shared/errors";
 import type { Command, ErrorCode } from "../shared/messages";
 import {
   applyReply,
+  controlsDisabled,
   countdownText,
+  incognitoWarning,
   initialModel,
   needsRefresh,
   isLocked,
@@ -82,8 +84,9 @@ function render(): void {
   const now = Date.now();
   const locked = isLocked(model, now);
   byId("site-list").replaceChildren(...shown.sites.map(siteItem));
-  // Disabling the fieldset disables every control inside it, including the Remove buttons (S3).
-  byId<HTMLFieldSetElement>("controls").disabled = locked;
+  // Disabling the fieldset disables every control inside it, including the Remove buttons: during
+  // a session (S3), and until the first answer so an early click isn't silently dropped (#8).
+  byId<HTMLFieldSetElement>("controls").disabled = controlsDisabled(model, now);
   showText(byId("empty"), shown.emptyText);
   showText(byId("session"), sessionText(model, now));
   showText(byId("countdown"), countdownText(model, now));
@@ -171,5 +174,19 @@ setInterval(() => {
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && "state" in changes) void send({ type: "getState" });
 });
+
+// Incognito isn't blocked until the user allows it, so say how (S13). Asked once per popup open.
+// The two-argument then() handles a rejection; if asking fails, the answer is unknown (null), so
+// no warning is shown rather than a false alarm.
+chrome.extension.isAllowedIncognitoAccess().then(
+  (allowed) => showText(byId("incognito"), incognitoWarning(allowed)),
+  (error: unknown) => {
+    console.error(
+      "Focus Blocker: couldn't check Incognito access",
+      errorType(error),
+    );
+    showText(byId("incognito"), incognitoWarning(null));
+  },
+);
 
 void send({ type: "getState" });
