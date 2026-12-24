@@ -3,11 +3,13 @@
 import { describe, expect, it } from "vitest";
 import {
   EMPTY_TEXT,
+  INCOGNITO_TEXT,
   NO_ANSWER_TEXT,
   SESSION_TEXT,
   applyReply,
   initialModel,
   countdownText,
+  incognitoWarning,
   isLocked,
   needsRefresh,
   replyErrorCode,
@@ -243,5 +245,24 @@ describe("popup: the countdown (S6)", () => {
     expect(
       needsRefresh(applyReply(initialModel, ok(["facebook.com"])), NOW),
     ).toBe(false);
+  });
+});
+
+describe("popup: the Incognito warning (S13)", () => {
+  it('S13.1: not allowed in Incognito → a warning that says how to turn on "Allow in Incognito"', () => {
+    const warning = incognitoWarning(false);
+    expect(warning).toBe(INCOGNITO_TEXT);
+    expect(warning).toContain("Incognito windows aren't blocked");
+    expect(warning).toContain("chrome://extensions");
+    expect(warning).toContain("Details");
+    expect(warning).toContain("Allow in Incognito");
+  });
+
+  it("S13.2: allowed in Incognito → no warning", () => {
+    expect(incognitoWarning(true)).toBeNull();
+  });
+
+  it("S13: no warning while Chrome's answer isn't known (before it answers, or if asking failed)", () => {
+    expect(incognitoWarning(null)).toBeNull();
   });
 });

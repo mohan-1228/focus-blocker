@@ -21,6 +21,8 @@ export type PopupView = {
 
 export const EMPTY_TEXT = "No sites on your block list yet.";
 export const SESSION_TEXT = "A study session is running.";
+export const INCOGNITO_TEXT =
+  'Incognito windows aren\'t blocked. To fix this, open chrome://extensions, click Details on Focus Blocker, and turn on "Allow in Incognito".';
 export const NO_ANSWER_TEXT =
   "Couldn't reach Focus Blocker. Close and reopen the popup.";
 
@@ -45,6 +47,15 @@ export function view(model: PopupModel): PopupView {
     emptyText: model.state !== null && sites.length === 0 ? EMPTY_TEXT : null,
     errorText: model.errorText,
   };
+}
+
+/**
+ * The Incognito warning (S13, architecture §8): shown only when Chrome says the extension isn't
+ * allowed in Incognito. `allowed` is null until Chrome answers or if asking failed: no warning then,
+ * rather than a false alarm.
+ */
+export function incognitoWarning(allowed: boolean | null): string | null {
+  return allowed === false ? INCOGNITO_TEXT : null;
 }
 
 /** The error code of a rejection, or null for a success or a missing/malformed reply. */
