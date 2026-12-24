@@ -7,7 +7,9 @@ import {
   SESSION_TEXT,
   applyReply,
   initialModel,
+  countdownText,
   isLocked,
+  needsRefresh,
   replyErrorCode,
   sessionText,
   view,
@@ -194,5 +196,52 @@ describe("popup: the lock while a session is active (S3)", () => {
     );
     expect(isLocked(initialModel, NOW)).toBe(false);
     expect(isLocked(withSession, NOW + 25 * MINUTE)).toBe(false);
+  });
+});
+
+describe("popup: the countdown (S6)", () => {
+  const MINUTE = 60_000;
+  const running = applyReply(initialModel, {
+    ok: true,
+    state: {
+      schemaVersion: 1,
+      blockList: ["facebook.com"],
+      session: { startedAt: NOW, endsAt: NOW + 25 * MINUTE },
+    },
+  });
+
+  it("S6.1: shows the time left as mm:ss, counting down", () => {
+    expect(countdownText(running, NOW)).toBe("Time left: 25:00");
+    expect(countdownText(running, NOW + 1_000)).toBe("Time left: 24:59");
+    expect(countdownText(running, NOW + 25 * MINUTE - 1)).toBe(
+      "Time left: 00:01",
+    );
+  });
+
+  it("S6.1: shows no countdown with no session, before the first answer, or once the time is up", () => {
+    expect(countdownText(initialModel, NOW)).toBeNull();
+    expect(
+      countdownText(applyReply(initialModel, ok(["facebook.com"])), NOW),
+    ).toBeNull();
+    expect(countdownText(running, NOW + 25 * MINUTE)).toBeNull();
+  });
+
+  it("S6.2 / §7: asks the worker again once the shown session's time is up, so it ends and the popup unlocks", () => {
+    expect(needsRefresh(running, NOW + 25 * MINUTE - 1)).toBe(false);
+    expect(needsRefresh(running, NOW + 25 * MINUTE)).toBe(true);
+    expect(needsRefresh(running, NOW + 26 * MINUTE)).toBe(true);
+  });
+
+  it("D13: asks only once per ended session, so a worker that can't end it yet isn't asked every second", () => {
+    const end = NOW + 25 * MINUTE;
+    expect(needsRefresh(running, end + 5_000, end)).toBe(false);
+    expect(needsRefresh(running, end + 5_000, end - 1)).toBe(true);
+  });
+
+  it("§7: no refresh is needed with no session or before the first answer", () => {
+    expect(needsRefresh(initialModel, NOW)).toBe(false);
+    expect(
+      needsRefresh(applyReply(initialModel, ok(["facebook.com"])), NOW),
+    ).toBe(false);
   });
 });

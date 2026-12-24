@@ -1,7 +1,7 @@
 // The worker's message handling, with fake storage and logging (architecture §1, §4 trust boundary).
 import { describe, expect, it } from "vitest";
 import { createBackground, RETRY_MS } from "../../src/background/background";
-import { FakeAlarms, FakeRules, FakeTabs } from "../fakes/chrome";
+import { FakeAlarms, FakeNotifier, FakeRules, FakeTabs } from "../fakes/chrome";
 import { FakeLog } from "../fakes/log";
 import { FakeStorage } from "../fakes/storage";
 
@@ -16,6 +16,7 @@ let log: FakeLog;
 let rules: FakeRules;
 let alarms: FakeAlarms;
 let tabs: FakeTabs;
+let notifier: FakeNotifier;
 /** Every adapter call, in order, across storage, rules, alarms and tabs. */
 let calls: string[];
 /** The fake clock's time (ms); setup resets it, a test may move it forward. */
@@ -30,11 +31,13 @@ function setup(raw?: unknown) {
   rules = new FakeRules(calls);
   alarms = new FakeAlarms(calls);
   tabs = new FakeTabs(calls);
+  notifier = new FakeNotifier(calls);
   return createBackground({
     storage,
     rules,
     alarms,
     tabs,
+    notifier,
     log,
     clock: { now: () => clockNow },
     extensionId: EXTENSION_ID,
@@ -648,7 +651,13 @@ describe("background: sessions end and survive restarts (S5, #13)", () => {
     const endsAt = NOW;
     const bg = setupRunning(withSession(endsAt), endsAt);
     await bg.onAlarm("session-end");
-    expect(calls).toEqual(["removeBlockRule", "clearSessionEnd", "save"]);
+    // S6.2 (#14): it just ended, so the end plan finishes with the notification.
+    expect(calls).toEqual([
+      "removeBlockRule",
+      "clearSessionEnd",
+      "save",
+      "notify",
+    ]);
     expect(rules.domains).toBeNull();
     expect(alarms.sessionEnd).toBeNull();
     expect(storage.raw).toEqual(ended);
@@ -679,6 +688,7 @@ describe("background: sessions end and survive restarts (S5, #13)", () => {
       "removeBlockRule",
       "clearSessionEnd",
       "save",
+      "notify",
       "save",
     ]);
     expect(rules.domains).toBeNull();
@@ -883,6 +893,7 @@ describe("background: sessions end and survive restarts (S5, #13)", () => {
       "removeBlockRule",
       "clearSessionEnd",
       "save",
+      "notify",
       "removeBlockRule",
       "removeBlockRule",
     ]);
@@ -899,5 +910,108 @@ describe("background: sessions end and survive restarts (S5, #13)", () => {
       await bg.handleMessage({ type: "addSite", input: "x.com" }, POPUP),
     ).toMatchObject({ ok: true });
     expect(log.text()).toContain("Stored session was invalid");
+  });
+});
+
+describe("background: the end-of-session notification (S6, #14)", () => {
+  const list = ["facebook.com"];
+  const withSession = (endsAt: number) => ({
+    schemaVersion: 1,
+    blockList: list,
+    session: { startedAt: endsAt - 25 * MINUTE, endsAt },
+  });
+  const ended = { schemaVersion: 1, blockList: list, session: null };
+
+  function setupRunning(raw: unknown, endsAt: number) {
+    const bg = setup(raw);
+    rules.domains = [...list];
+    alarms.sessionEnd = endsAt;
+    return bg;
+  }
+
+  it("S6.2: the alarm at the end time ends the session, then shows one notification", async () => {
+    const bg = setupRunning(withSession(NOW), NOW);
+    await bg.onAlarm("session-end");
+    expect(calls).toEqual([
+      "removeBlockRule",
+      "clearSessionEnd",
+      "save",
+      "notify",
+    ]);
+    expect(notifier.shown).toBe(1);
+    expect(storage.raw).toEqual(ended);
+    expect(rules.domains).toBeNull();
+  });
+
+  it("D8: a worker woken after suspend within 2 minutes notifies exactly once, whichever tasks run", async () => {
+    const bg = setupRunning(withSession(NOW - 90_000), NOW - 90_000);
+    await Promise.all([
+      bg.reconcile(),
+      bg.onAlarm("session-end"),
+      bg.handleMessage({ type: "getState" }, POPUP),
+    ]);
+    await bg.onAlarm("session-end");
+    expect(notifier.shown).toBe(1);
+    expect(storage.raw).toEqual(ended);
+  });
+
+  it("D8 / Q7: a session that ended more than 2 minutes ago is cleared with no notification", async () => {
+    const bg = setupRunning(
+      withSession(NOW - 2 * MINUTE - 1),
+      NOW - 2 * MINUTE - 1,
+    );
+    await bg.reconcile();
+    expect(notifier.shown).toBe(0);
+    expect(calls).not.toContain("notify");
+    expect(storage.raw).toEqual(ended);
+  });
+
+  it("D8: a popup getState just after the end also ends the session with one notification", async () => {
+    const bg = setupRunning(withSession(NOW - 1), NOW - 1);
+    const reply = await bg.handleMessage({ type: "getState" }, POPUP);
+    expect(reply).toEqual({ ok: true, state: ended });
+    expect(notifier.shown).toBe(1);
+  });
+
+  it("S6.2: a failed notification is logged by error type; the session has still ended and is not retried", async () => {
+    const bg = setupRunning(withSession(NOW), NOW);
+    notifier.failNext = new TypeError("notifications refused");
+    await bg.onAlarm("session-end");
+    expect(storage.raw).toEqual(ended);
+    expect(rules.domains).toBeNull();
+    expect(alarms.sessionEnd).toBeNull(); // nothing left to retry, so no re-armed alarm
+    expect(log.entries).toEqual([
+      {
+        level: "error",
+        message: "Showing the end notification failed",
+        details: { error: "TypeError" },
+      },
+    ]);
+  });
+
+  it("D8: exactly 2 minutes after the end still notifies; 1 ms later is silent", async () => {
+    let bg = setupRunning(withSession(NOW - 2 * MINUTE), NOW - 2 * MINUTE);
+    await bg.reconcile();
+    expect(notifier.shown).toBe(1);
+
+    bg = setupRunning(withSession(NOW - 2 * MINUTE - 1), NOW - 2 * MINUTE - 1);
+    await bg.reconcile();
+    expect(notifier.shown).toBe(0);
+  });
+
+  it("D8 / D13: if saving the end fails, nothing is notified and the session stays expired for the retry", async () => {
+    const bg = setupRunning(withSession(NOW), NOW);
+    storage.failNextSave = new Error("save refused");
+    await bg.onAlarm("session-end");
+    expect(notifier.shown).toBe(0);
+    expect(storage.raw).toEqual(withSession(NOW));
+    expect(alarms.sessionEnd).toBe(NOW + RETRY_MS);
+  });
+
+  it("S6.2: an active session never notifies", async () => {
+    const bg = setupRunning(withSession(NOW + MINUTE), NOW + MINUTE);
+    await bg.reconcile();
+    await bg.onAlarm("session-end");
+    expect(notifier.shown).toBe(0);
   });
 });

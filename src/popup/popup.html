@@ -10,6 +10,8 @@
       <h1>Focus Blocker</h1>
       <h2>Study session</h2>
       <p id="session" tabindex="-1" hidden></p>
+      <!-- Not a live region: announcing every second would drown out everything else. -->
+      <p id="countdown" hidden></p>
       <!-- Disabled as a whole during a session (S3), so every control inside is locked, even new ones. -->
       <fieldset id="controls">
         <div class="row" id="presets">

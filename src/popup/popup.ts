@@ -3,7 +3,9 @@ import { errorType } from "../shared/errors";
 import type { Command, ErrorCode } from "../shared/messages";
 import {
   applyReply,
+  countdownText,
   initialModel,
+  needsRefresh,
   isLocked,
   replyErrorCode,
   sessionText,
@@ -76,7 +78,7 @@ let wasLocked = false;
 
 function render(): void {
   const shown = view(model);
-  // The time is read once per render; the popup re-checks it on its next render (#14 adds a tick).
+  // The time is read once per render, so every part of the popup agrees on it.
   const now = Date.now();
   const locked = isLocked(model, now);
   byId("site-list").replaceChildren(...shown.sites.map(siteItem));
@@ -84,6 +86,7 @@ function render(): void {
   byId<HTMLFieldSetElement>("controls").disabled = locked;
   showText(byId("empty"), shown.emptyText);
   showText(byId("session"), sessionText(model, now));
+  showText(byId("countdown"), countdownText(model, now));
   showError(shown.errorText);
   // The clicked Start button is now disabled and would drop focus; keep keyboard users in place.
   if (locked && !wasLocked) byId("session").focus();
@@ -149,6 +152,24 @@ byId<HTMLFormElement>("start-form").addEventListener("submit", (event) => {
     if (outcome.code === "INVALID_DURATION")
       input.setAttribute("aria-invalid", "true");
   });
+});
+
+// The countdown ticks in the popup only (§7). Once the time is up, ask the worker again: its settle
+// ends the session, and the reply unlocks the controls (S6.2).
+/** The end time of the session the tick last asked the worker about (once per ended session). */
+let refreshedFor: number | null = null;
+
+setInterval(() => {
+  if (!busy && needsRefresh(model, Date.now(), refreshedFor)) {
+    refreshedFor = model.state?.session?.endsAt ?? null;
+    void send({ type: "getState" });
+  } else render();
+}, 1_000);
+
+// The worker saved the state (e.g. the alarm ended the session): show it. A change that arrives
+// while a command is in flight is dropped; that command's reply, or the tick above, covers it.
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && "state" in changes) void send({ type: "getState" });
 });
 
 void send({ type: "getState" });

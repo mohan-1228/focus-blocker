@@ -1,5 +1,5 @@
 // The popup's model and view (architecture §2): pure, so popup.ts only renders and sends commands.
-import { isActive } from "../core/session";
+import { formatRemaining, isActive } from "../core/session";
 import type { State } from "../core/state";
 import type { ErrorCode, Result } from "../shared/messages";
 
@@ -60,6 +60,32 @@ export function isLocked(model: PopupModel, now: number): boolean {
 /** What to say about the session: SESSION_TEXT while one is active at `now`, otherwise null. */
 export function sessionText(model: PopupModel, now: number): string | null {
   return isLocked(model, now) ? SESSION_TEXT : null;
+}
+
+/** The countdown while a session is active at `now`, e.g. "Time left: 24:59"; otherwise null (S6.1). */
+export function countdownText(model: PopupModel, now: number): string | null {
+  const session = model.state?.session ?? null;
+  if (session === null || !isActive(session, now)) return null;
+  return `Time left: ${formatRemaining(session.endsAt - now)}`;
+}
+
+/**
+ * True once the session the popup shows has run out: the popup then asks the worker again, which
+ * ends the session (settle) and so unlocks the controls (S6.2, §7). `refreshedFor` is the end
+ * time the popup already asked about: it asks once per ended session, so a worker that can't end
+ * it yet isn't asked every second (its own alarm retries, D13).
+ */
+export function needsRefresh(
+  model: PopupModel,
+  now: number,
+  refreshedFor: number | null = null,
+): boolean {
+  const session = model.state?.session ?? null;
+  return (
+    session !== null &&
+    !isActive(session, now) &&
+    session.endsAt !== refreshedFor
+  );
 }
 
 /**

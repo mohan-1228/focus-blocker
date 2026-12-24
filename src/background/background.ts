@@ -2,6 +2,7 @@
 // adapters; tests pass fakes.
 import { SESSION_END_ALARM, type AlarmsPort } from "../adapters/alarms";
 import type { Clock } from "../adapters/clock";
+import type { NotifierPort } from "../adapters/notifier";
 import type { RulesPort } from "../adapters/rules";
 import type { StoragePort } from "../adapters/storage";
 import type { TabsPort } from "../adapters/tabs";
@@ -46,6 +47,7 @@ export type BackgroundDeps = {
   rules: RulesPort;
   alarms: AlarmsPort;
   tabs: TabsPort;
+  notifier: NotifierPort;
   log: Logger;
   clock: Clock;
   /** chrome.runtime.id */
@@ -58,7 +60,7 @@ export type BackgroundDeps = {
 export const RETRY_MS = 60_000;
 
 export function createBackground(deps: BackgroundDeps) {
-  const { storage, rules, alarms, tabs, log, clock } = deps;
+  const { storage, rules, alarms, tabs, notifier, log, clock } = deps;
   const queue = createQueue();
 
   /** True only for this extension's popup page (exact URL, ignoring query and fragment). */
@@ -110,6 +112,17 @@ export function createBackground(deps: BackgroundDeps) {
       case "clearSessionEnd":
         await alarms.clearSessionEnd();
         break;
+      case "notify":
+        // Best effort, so it never throws: the session has already ended and its block is gone
+        // (S6.2). Retrying the end would only show the notification late.
+        try {
+          await notifier.sessionComplete();
+        } catch (error) {
+          log.error("Showing the end notification failed", {
+            error: errorType(error),
+          });
+        }
+        break;
       default: {
         // The compiler errors here if a new Effect type isn't handled.
         const unhandled: never = effect;
@@ -137,6 +150,7 @@ export function createBackground(deps: BackgroundDeps) {
       // decide() never plans these, only settle() does, and a settle plan is never rolled back (§7).
       case "removeBlockRule":
       case "clearSessionEnd":
+      case "notify":
         return null;
       default: {
         // The compiler errors here if a new Effect type has no undo decision.
