@@ -78,19 +78,32 @@ function focusAfterRemove(index: number): void {
 /** Whether the last render was locked, to move focus once when the lock turns on. */
 let wasLocked = false;
 
+/**
+ * Re-renders everything after a worker reply: the list, the error (announced once per reply) and
+ * the time-dependent parts.
+ */
 function render(): void {
   const shown = view(model);
-  // The time is read once per render, so every part of the popup agrees on it.
+  byId("site-list").replaceChildren(...shown.sites.map(siteItem));
+  showText(byId("empty"), shown.emptyText);
+  showError(shown.errorText);
+  renderTime();
+}
+
+/**
+ * Re-renders only what depends on the time: the lock, the session line and the countdown. The
+ * 1-second tick calls this alone, so it never re-announces the error, clears aria-invalid, or
+ * rebuilds the list under a focused Remove button.
+ */
+function renderTime(): void {
+  // The time is read once, so every part agrees on it.
   const now = Date.now();
   const locked = isLocked(model, now);
-  byId("site-list").replaceChildren(...shown.sites.map(siteItem));
   // Disabling the fieldset disables every control inside it, including the Remove buttons: during
   // a session (S3), and until the first answer so an early click isn't silently dropped (#8).
   byId<HTMLFieldSetElement>("controls").disabled = controlsDisabled(model, now);
-  showText(byId("empty"), shown.emptyText);
   showText(byId("session"), sessionText(model, now));
   showText(byId("countdown"), countdownText(model, now));
-  showError(shown.errorText);
   // The clicked Start button is now disabled and would drop focus; keep keyboard users in place.
   if (locked && !wasLocked) byId("session").focus();
   wasLocked = locked;
@@ -166,7 +179,7 @@ setInterval(() => {
   if (!busy && needsRefresh(model, Date.now(), refreshedFor)) {
     refreshedFor = model.state?.session?.endsAt ?? null;
     void send({ type: "getState" });
-  } else render();
+  } else renderTime();
 }, 1_000);
 
 // The worker saved the state (e.g. the alarm ended the session): show it. A change that arrives
