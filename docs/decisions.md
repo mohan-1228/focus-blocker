@@ -5,6 +5,51 @@ Newest at the top. One entry per decision.
 
 ---
 
+## 2026-12-24: Notify is a best-effort last step
+
+**Context:** In #14, a test showed that when only the "Session complete" notification failed, the worker treated the whole end as failed: it answered the popup with the old session and set the retry alarm, although the session was already saved as over and the sites unblocked.
+
+**Decision:** `notify` is the last step of `settle()`'s plan and is best effort: a failure is logged by error type, is never retried, and doesn't count as a failed end.
+
+**Why:**
+
+- A missing notification is better than a site staying blocked, or a session that looks running after it ended.
+- Retrying risks a second notification; the fixed notification id only limits that, it doesn't prevent it.
+
+**Alternatives considered:** retry the notification with the alarm. Rejected: it couples a cosmetic step to the blocking path.
+
+---
+
+## 2026-12-21: Re-arm the session-end alarm after a failed or early end
+
+**Context:** The #13 code review found that D13 ("the next task retries a failed end") had no guaranteed next task. Chrome alarms fire once, so if removing the rule failed inside the alarm task, the site stayed blocked until the popup was opened or Chrome restarted. An alarm firing early had the same problem.
+
+**Decision:** After settling in `onAlarm`, if a session is still stored, set the alarm again: for `endsAt` if it fired early, or for `now + 60 s` if ending failed.
+
+**Why:**
+
+- It turns "someone will retry" into a guaranteed retry, without a timer in memory.
+- It's the exact bug seen in manual testing: a site blocked after the timer.
+
+**Alternatives considered:** rely on the next popup open or Chrome restart. Rejected: a site could stay blocked for hours.
+
+---
+
+## 2026-12-21: Roll back a failed start newest first, stopping at the first failed undo
+
+**Context:** Starting a session runs block rule → save → alarm (#10). Any step can fail, and an undo can fail too. Undoing in the order the steps ran could leave a saved session with no block if the worker died mid-undo.
+
+**Decision:** Undo the completed steps newest first (restore state, then remove the rule). Stop at the first undo that fails, log it by step and error type, and still return the original error code.
+
+**Why:**
+
+- The invariant is "a saved session always has its block". Newest first, and stopping on failure, means the worst leftover is a stray rule with no session, or a blocked session, which `settle()` finishes off.
+- Every undo is logged without values (privacy).
+
+**Alternatives considered:** run every undo even if one fails. Rejected: if clearing the session fails but removing the rule succeeds, a session is left with no block.
+
+---
+
 ## 2026-12-16: No backup of corrupt stored state
 
 **Context:** The issue #7 security scan noted that when stored data is corrupt, the loader uses the default state, and the next save (an `addSite`, a session start) overwrites the corrupt data.

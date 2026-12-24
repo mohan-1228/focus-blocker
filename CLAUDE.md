@@ -46,3 +46,15 @@ docs/       PRD.md, decisions.md, architecture.md
 - Request only the minimum extension permissions; no remote code, no `eval`.
 - Each PRD acceptance criterion (Given/When/Then) maps to at least one test; name tests after the PRD criterion row, e.g. `S4.3: rejects duplicate domain` (S4, 3rd row of its PRD §5 table); design additions use their architecture §14 ID, e.g. `D3: …`.
 - Don't edit `docs/PRD.md` without asking; it is approved.
+
+## Testing gotchas (learned in M1)
+
+- **Prove each new test can fail:** break the code on purpose (or flip a boundary like `<` to `<=`), watch the test fail, then restore it. A test that never failed proves nothing.
+- **E2E, one navigation per tab after a block:** a blocked page leaves Chrome drawing its error page, and a second `goto` in the same tab can be cancelled. Open a fresh `context.newPage()` for each site.
+- **E2E, Chrome fetches `/favicon.ico` by itself** after a page loads, so don't count server requests to prove a tab wasn't reloaded; count page loads in the tab instead.
+- **E2E, `toBeDisabled()` ignores `<fieldset>`:** check a button inside it.
+- **E2E, wait for the worker, not just the screen:** the popup has its own clock and can update before the worker finishes. Use `expect.poll` on stored state, rules or notifications.
+- **E2E, stopping the worker:** CDP `ServiceWorker.stopAllWorkers` works only from a page on the extension's own origin. Playwright doesn't report extension worker restarts, and `chrome.runtime.reload()` unloads a command-line-loaded extension for good, so don't use it in e2e.
+- **Rule ids:** `settle()` owns DNR rule 1 and removes it when no session exists. Test-only rules use id 99.
+- **Popup timers:** the 1-second tick redraws only time-dependent parts (`renderTime()`); redrawing the list or the error each tick re-announces errors and drops focus.
+- **Manual testing in your own Chrome:** after `pnpm build`, click reload on the extension, or Chrome keeps the old worker. A DNR rule survives a reload: to clear a stuck block, click Remove and load `dist/` again.
