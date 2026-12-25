@@ -2,6 +2,8 @@
 
 Status: Approved, 2026-12-16
 
+Revised 2026-12-25: §5 adds acceptance criteria for the Should stories S7–S9 (M2).
+
 ---
 
 ## 1. Overview
@@ -76,7 +78,7 @@ All stories are "As a student, I want…".
 
 ---
 
-## 5. Acceptance criteria (Must stories)
+## 5. Acceptance criteria (Must and Should stories)
 
 ### S1: Start a session
 | Given | When | Then |
@@ -123,6 +125,29 @@ All stories are "As a student, I want…".
 |---|---|---|
 | the extension is not allowed in Incognito | I open the popup | a warning explains how to enable "Allow in Incognito" |
 | the extension is allowed in Incognito | I open the popup | no warning is shown |
+
+### S7: Blocked page (Should, M2)
+| Given | When | Then |
+|---|---|---|
+| a session is active and `instagram.com` is listed | I open `instagram.com` | a calm page shows "instagram.com is blocked" and the time left, counting down, instead of Chrome's error page; the site's content never renders |
+| the blocked page is showing | the session ends | the page says the session is over and offers a link back to the site |
+| the blocked page is showing | I look for a way out | there is no control to stop the session or edit the list |
+| the blocked page can't be shown (e.g. in an Incognito tab) | I open a listed site | the site is still blocked (Chrome's error page shows) |
+
+### S8: Starter list (Should, M2)
+| Given | When | Then |
+|---|---|---|
+| a fresh install | I open the popup | the block list holds facebook.com, instagram.com, amazon.com, ebay.com, temu.com, shein.com, walmart.com and target.com |
+| an earlier version is installed with my own list | the extension updates | my list is unchanged |
+| I removed some starter sites | Chrome restarts or the extension is reloaded | the removed sites stay removed |
+
+### S9: Local log (Should, M2)
+| Given | When | Then |
+|---|---|---|
+| no session is running | I start a session | the log records its start and end time |
+| a session is active | I open a listed site | the log records a blocked attempt with the time and the listed domain only (no path or full URL) |
+| a log entry is older than 90 days | the extension next runs | the entry is removed |
+| the log has entries | I open the popup | I see the last 7 days: sessions, minutes studied, blocked attempts and the top sites |
 
 ---
 

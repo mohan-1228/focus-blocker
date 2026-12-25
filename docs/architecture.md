@@ -4,6 +4,8 @@ Status: Approved, 2026-12-16
 
 Scope: PRD Must stories S1–S6 and S13 (see [`PRD.md`](PRD.md)). Decided in a design grilling session; `Qn` tags below point to the one-line summaries in [`decisions.md`](decisions.md) ("Design grilling: M1 decisions Q1–Q16"). Behavior this design adds beyond the PRD is listed in §14 with its own acceptance criteria.
 
+M2 (S7–S9) is designed in **Part 2** below (§15–§23), which has its own status line.
+
 ---
 
 ## 1. Shape: functional core, imperative shell
@@ -241,3 +243,147 @@ These behaviors are not in the approved PRD's criteria; they are added by this d
 | D16 | no session                                                                                         | I add `192.168.1.1`, `localhost`, or `user@facebook.com` | rejected `INVALID_DOMAIN`                                                                                                                       |
 | D17 | a stored session has expired but not yet been cleared                                              | I add a site                                             | settle ends the session first; the add succeeds                                                                                                 |
 | D18 | a session is active and I start another with invalid minutes and an empty list                     | I start a session                                        | rejected `SESSION_ACTIVE` (precedence)                                                                                                          |
+
+---
+
+# Part 2: M2 (Should)
+
+Status: Approved, 2026-12-25
+
+Scope: PRD Should stories S8 (starter list), S7 (blocked page) and S9 (local log), with their acceptance criteria in PRD §5. Everything in Part 1 still holds: pure core, settle-first serial queue, thin adapters, the worker as the only writer. M2 adds commands, effects, one page, one storage key and one permission. Design additions beyond the PRD continue the §14 numbering (D19 onward, §22). Decided in a design grilling session; `M2-Qn` tags point to [`decisions.md`](decisions.md) ("Design grilling: M2 decisions Q1–Q19").
+
+## 15. Starter list (S8)
+
+- `STARTER_LIST` in `src/core/starter.ts`: `facebook.com`, `instagram.com`, `amazon.com`, `ebay.com`, `temu.com`, `shein.com`, `walmart.com`, `target.com`. A test checks each entry is already what `normalizeDomain` returns.
+- `runtime.onInstalled` with `reason === "install"` (M2-Q2: no stored "seeded" flag) queues a `seedStarterList` task: load → settle → if `blockList` is empty and `session` is `null`, save the starter list; otherwise do nothing. The task is idempotent.
+- `reason: "update"` (and `chrome_update`, `shared_module_update`) never seeds, so an update never re-adds sites the user removed. An emptied list is never refilled: seeding happens once per install.
+- `onInstalled` still also runs `reconcile` (§7).
+- **e2e impact:** every test launches a fresh profile, so every profile now starts with the starter list. `e2e/fixtures.ts` gains a helper for tests that expect an empty list (`#7`, D1, countdown, …): it **waits until the 8 starter sites are stored**, then empties the list through the worker (test-only, like the alarm-wake seed in §11). Clearing earlier would race the queued seed task. S8's own tests skip the helper (M2-Q15).
+
+## 16. Blocked page (S7)
+
+**Approach: keep `block`, then move the tab to our page** (M2-Q7). The DNR rule stays a plain `block` (§6). A top-level `chrome.webNavigation.onErrorOccurred` listener sees the blocked main-frame navigation and queues a `blockedNavigation {tabId, url}` task, which sends the tab to `blocked/blocked.html?url=<encoded url>` with `tabs.update`.
+
+Rejected alternative: a DNR `redirect` action to the page. It needs host permissions for every listed site (in practice `<all_urls>`, "read and change all your data on all websites") and a web-accessible page, which breaks the minimum-permissions rule. A broken redirect could also let a site through, while a failed `tabs.update` still leaves the site blocked.
+
+- **Fails safe:** blocking is the security control; the page is cosmetic. If the task fails or never runs, the user sees Chrome's error page and the site is still blocked.
+- **Filter** (in the task, after settle; all five must hold, M2-Q9): `frameId === 0`, `error === "net::ERR_BLOCKED_BY_CLIENT"`, `documentLifecycle !== "prerender"` (Chrome loading a page ahead of time is not an attempt, D30), an active session, and `urlMatchesList(url, blockList)`. The list check keeps errors caused by other extensions (ad blockers also use `ERR_BLOCKED_BY_CLIENT`) from being redirected or logged.
+- **Plan:** `showBlockedPage {tabId, url}` (best effort, failure logged by error type) → `appendLog` (§17, best effort).
+- **Open tabs at session start** are reloaded (§6), the reload is blocked, and they land on the blocked page through the same path.
+- **The page** (`src/blocked/{blocked.html,blocked.ts,blocked.css}`, pure logic in `src/blocked/view.ts`):
+  - Reads `url` from its own query string. It shows only the matched domain, via `textContent`, never the full URL. The URL is never stored or logged.
+  - Shows "**instagram.com** is blocked. Back to studying." and `Time left: mm:ss`, with the popup's `formatRemaining` and a 1-second tick that redraws only the time (CLAUDE.md "Popup timers").
+  - At 0, or on `storage.onChanged` for the `state` key, it sends `getState` again; that settles, so the session ends. It then shows "Session over" and a **link** back to the original URL, **only if** it is `http:` or `https:` (D21). It never opens the site by itself (M2-Q11). There is no link during a session.
+  - Has no controls: nothing to stop a session or edit the list (S7.3).
+- **Trust boundary change (§4):** the sender check becomes a per-page allowlist. The popup URL may send every command; the blocked page URL (query and fragment removed, exact match) may send **only `getState`**. Any other command from it, or a message from any other page, gets no reply and is logged without values (D20).
+- **No `web_accessible_resources`:** the worker opens the page with `tabs.update`, so websites can never load or frame it.
+- **Incognito (M2-Q8):** in `"spanning"` mode an extension page can't load in the main frame of an Incognito tab (confirmed in Chrome's docs and source: the load fails with `ERR_BLOCKED_BY_CLIENT`). The manifest stays `"spanning"`, because `"split"` would run a second worker with its own storage, so a second list and session. The task skips the tab move when `tab.incognito` is true (D29); the attempt is still logged. Known limitation (§23).
+- **Tab moved on (M2-Q10):** before moving the tab, the task reads it with `tabs.get` and calls `tabs.update` **only if** its `pendingUrl` or `url` still matches the same list domain (`matchingDomain`). Otherwise it leaves the tab alone (D27). A closed tab makes `tabs.get` throw: treated as "do nothing", logged by error type.
+- **Spike first (issue M2-2):** confirm in real Chromium that
+  1. `onErrorOccurred` fires for a DNR-blocked main frame with `ERR_BLOCKED_BY_CLIENT`, including when it wakes a stopped worker (documented strings are absent; the value comes from Chrome's `net::ErrorToString`);
+  2. `tabs.update` to the extension page works from the worker (Chrome's docs and source say yes: an extension may navigate to its own resources without `web_accessible_resources`);
+  3. how long Chrome's error page shows before ours;
+  4. whether the event can fire twice for one navigation (the 5 s repeat rule in §17 covers it either way);
+  5. which tab field (`pendingUrl` or `url`) holds the blocked URL when the task runs.
+- **If the spike fails (M2-Q13):** try `tabs.onUpdated` as the detector. If that is not reliable either, S7 is dropped from M2 and the reason recorded in `decisions.md`. Host permissions are **never** added for S7.
+
+## 17. Local log (S9)
+
+- **A separate storage key `log`** (M2-Q1), not part of `State`: every task loads `State`, so a growing log there would slow every command. `State` and its `schemaVersion: 1` are unchanged.
+
+  ```ts
+  type Log = { schemaVersion: 1; entries: LogEntry[] }; // oldest first
+  type LogEntry =
+    | { type: "session"; startedAt: number; endsAt: number }
+    | { type: "blocked"; at: number; domain: string }; // the matching list entry
+  ```
+
+- **What is recorded:**
+  - `session`: when a session starts, as the last step of the start plan.
+  - `blocked`: for each blocked **main-frame** navigation, from the §16 filter. `domain` is the **list entry that matched** (`matchingDomain(url, list)` in core: the longest entry the host equals or ends with `.` + entry), never the host, path or full URL. Blocked iframes are not recorded (D23). **Repeats** (M2-Q3, M2-Q14): a `blocked` entry is skipped if the log already holds one for the **same domain** less than 5 s earlier, whichever tab it came from (D28). The core decides from the log itself, never from worker memory. If two list entries match (`facebook.com` and `m.facebook.com`), the **longest** wins (M2-Q17).
+- **Validating loader** (`parseStoredLog`, same pattern as §3): a missing or corrupt log becomes an empty log; invalid entries are dropped and only the count is logged (D24).
+- **Retention:** the pure `pruneLog(log, now)` drops entries with a time more than 90 days before `now` (`startedAt` or `at`) and then keeps only the newest 5,000 entries (D22). It runs on every log write and in `reconcile`; `reconcile` saves the log **only if pruning removed something** (M2-Q19). The popup and blocked page re-fetch only on changes to the `state` key, so a log write never makes them refresh. About 5,000 × 60 bytes ≈ 300 KB, well inside `storage.local`'s 10 MB.
+- **Effect** `appendLog {entry}`: the shell runs load log → `pruneLog(appendEntry(log, entry), now)` → save. It is **best effort and always last** in its plan, like notify (decisions.md, 2026-12-24): a failed log write is logged by error type and never fails a start or changes blocking (D25). All log writes go through the serial queue, so no entry is lost to a concurrent write.
+- **Viewing (M2-Q6, M2-Q12):** a new `getHistory` command (popup only) returns `{ ok: true, state, history }`, where `history = summarize(log, now)` (pure):
+  - **Window:** a rolling 7 × 24 h before `now`, by `startedAt` / `at` (M2-Q5).
+  - **Sessions** in the window, and **minutes studied** = the sum of `endsAt − startedAt` (planned length; sessions can't be stopped). A running session counts in full from its start (M2-Q4).
+  - **Blocked attempts** in the window, and the **top 3 domains** by attempts, ties sorted alphabetically (M2-Q17). Entries for domains since removed from the list still count until they are 90 days old.
+  - The popup shows one compact block below the block list: "Last 7 days: 4 sessions · 175 min · 23 blocked attempts" and "Top: instagram.com (12), amazon.com (6), temu.com (5)". Hidden when the log is empty. No tick.
+  - **Sent after the first `getState` reply, outside the popup's busy guard** (it only reads), so it never drops a click or gets dropped (M2-Q16). If it fails or gets no answer, the block stays hidden with no error message (D31).
+- **Privacy:** the log stays in `chrome.storage.local` and never leaves the device (PRD §6). It holds list domains and times only.
+
+## 18. Commands and effects added
+
+| Command / task                          | From                | Plan                                                                |
+| --------------------------------------- | ------------------- | ------------------------------------------------------------------- |
+| `seedStarterList` (task)                | `onInstalled`       | save starter list (only if empty, no session)                       |
+| `blockedNavigation {tabId, url}` (task) | `webNavigation`     | `showBlockedPage` (best effort) → `appendLog blocked` (best effort) |
+| `startSession` (changed)                | popup               | M1 plan → `appendLog session` (best effort, last)                   |
+| `getHistory`                            | popup               | — (reads the log)                                                   |
+| `getState`                              | popup, blocked page | — (unchanged)                                                       |
+
+`parseCommand` accepts `getHistory`; the two tasks are internal and never accepted from a message.
+
+## 19. Folder layout and manifest
+
+```
+src/core/starter.ts                   STARTER_LIST
+src/core/log.ts                       Log types, parseStoredLog, appendEntry, pruneLog, matchingDomain, summarize
+src/adapters/storage.ts               + loadLog / saveLog (key "log")
+src/adapters/tabs.ts                  + get, update
+src/adapters/navigation.ts            webNavigation listener wrapper
+src/blocked/{blocked.html,blocked.ts,blocked.css,view.ts}
+```
+
+- **Permissions:** add `webNavigation`. Its install warning ("Read your browsing history") is the same one `tabs` already shows, so the install prompt doesn't change. Still no host permissions, content scripts, `externally_connectable` or `web_accessible_resources`.
+- **Build:** add `blocked/blocked.html` as a Vite input; expected output `dist/blocked/blocked.html`, `dist/blocked.js`, `dist/assets/blocked.css`.
+- Version `0.2.0` in `package.json` and the manifest at release.
+
+## 20. Testing
+
+| Layer      | Scope added in M2                                                                                                                                                                                                                                                 |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| core       | `STARTER_LIST` normalized; `matchingDomain`; `parseStoredLog`; `appendEntry`; `pruneLog` (90-day boundary, cap); `summarize` (7-day window, top 3, ties)                                                                                                          |
+| background | seeding only on `install` with an empty list; `blockedNavigation` filter (frame, error, session, list); tab-moved race; `appendLog` last and best effort in start and blocked plans; `getHistory`; blocked-page allowlist                                         |
+| blocked    | `view.ts`: domain text, countdown, end state, link only for `http(s)`                                                                                                                                                                                             |
+| popup      | History section text                                                                                                                                                                                                                                              |
+| e2e        | fresh profile seeds the starter list; listed site → blocked page with domain and `mm:ss` (S7.1); session ends on the page → link back (S7.2); no controls on the page; blocked page can't run `addSite`; a visit is logged with the domain only; History shows it |
+
+- The e2e alarm-wake trick (§11) is reused for S7.2: seed a session ending in a few seconds, open a listed site, wait for the end.
+- Tests keep the naming rule: `S7.1: …`, `S8.2: …`, `S9.3: …`, `D20: …`.
+
+## 21. M2 build order (→ GitHub issues)
+
+| #    | Issue                                                                                                                               | Stories | Spike |
+| ---- | ----------------------------------------------------------------------------------------------------------------------------------- | ------- | ----- |
+| M2-1 | Starter list on install (`onInstalled` reason check) + e2e fixture that empties the list                                            | S8      | —     |
+| M2-2 | Spike, kept code: `webNavigation` detector + `blockedNavigation` task + `tabs.update` to a stub page; answers §16's spike questions | S7      | 4     |
+| M2-3 | The blocked page: view, countdown, end state and link back, trust-boundary allowlist                                                | S7      | —     |
+| M2-4 | Log storage: key, loader, `appendEntry`, `pruneLog`, session entries on start                                                       | S9      | —     |
+| M2-5 | Blocked-attempt entries from the detector (`matchingDomain`, main frame only)                                                       | S9      | —     |
+| M2-6 | `getHistory` + `summarize` + popup History section                                                                                  | S9      | —     |
+
+## 22. Design additions beyond the PRD (M2)
+
+| ID  | Given                                                                                               | When                                                               | Then                                                                                       |
+| --- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
+| D19 | a fresh install, but the stored list is not empty                                                   | `onInstalled` with `reason: "install"`                             | nothing is seeded; the list is unchanged                                                   |
+| D20 | the blocked page is open                                                                            | it sends any command other than `getState`                         | ignored, no response; state unchanged                                                      |
+| D21 | the blocked page's `url` is not `http:`/`https:` (e.g. `javascript:`)                               | the session ends                                                   | "Session over" shows with no link                                                          |
+| D22 | the log holds more than 5,000 entries within 90 days                                                | an entry is added                                                  | only the newest 5,000 are kept                                                             |
+| D23 | a session is active and an allowed page embeds a listed site in an iframe                           | the iframe is blocked                                              | no blocked entry is logged and the tab is not moved                                        |
+| D24 | the stored log is corrupt or has invalid entries                                                    | the worker loads the log                                           | empty log / invalid entries dropped; count logged; worker keeps running                    |
+| D25 | writing the log fails                                                                               | a session starts                                                   | the session starts and blocks normally; the failure is logged by error type                |
+| D26 | a navigation fails with `ERR_BLOCKED_BY_CLIENT` for an unlisted site (another extension blocked it) | the worker gets the event                                          | the tab is not moved and nothing is logged                                                 |
+| D27 | the user navigated the tab elsewhere before the task ran                                            | `blockedNavigation` runs                                           | the tab is left alone (an entry is still logged)                                           |
+| D28 | a `blocked` entry for `instagram.com` was logged 3 s ago (any tab)                                  | another blocked `instagram.com` navigation arrives                 | the tab is moved, but no second entry is logged                                            |
+| D29 | a session is active and the extension is allowed in Incognito                                       | I open a listed site in an Incognito tab                           | the site is blocked (Chrome's error page), the tab is not moved, and the attempt is logged |
+| D30 | a session is active                                                                                 | Chrome prerenders a listed site (`documentLifecycle: "prerender"`) | the tab is not moved and nothing is logged                                                 |
+| D31 | `getHistory` fails or gets no answer                                                                | the popup opens                                                    | the History block stays hidden, no error is shown, and the rest of the popup works         |
+
+## 23. Known limitations added (M2)
+
+- Chrome's own error page may show for a split second before the blocked page replaces it (§16; measured in the spike).
+- In Incognito tabs the blocked page can't open (`"spanning"` mode, confirmed in Chrome's docs), so Chrome's error page shows; the site is still blocked and the attempt is logged (M2-Q8).
+- No "Clear history" button in M2: entries expire after 90 days and uninstalling deletes everything. Idea for M3, alongside the history sync in S11 (M2-Q18).
+- The log can't tell a session the user sat through from one where the system clock was moved forward (§12); minutes studied counts the planned length.

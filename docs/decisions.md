@@ -5,6 +5,34 @@ Newest at the top. One entry per decision.
 
 ---
 
+## 2026-12-25: Design grilling: M2 decisions Q1–Q19
+
+All accepted as recommended. Part 2 of `docs/architecture.md` references these as `M2-Qn`. Facts behind Q7–Q8 were checked in Chrome's docs and source before the round.
+
+| Q   | Decision                                                                                                                                                 |
+| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Q1  | The log is a separate `log` storage key; `State` and its `schemaVersion: 1` are unchanged                                                                |
+| Q2  | Seed the starter list only on `onInstalled` with `reason: "install"`, empty list, no session; no "seeded" flag                                           |
+| Q3  | Skip a repeat blocked attempt within 5 s, decided from the log, not worker memory                                                                        |
+| Q4  | Minutes studied = planned length; a running session counts in full from its start                                                                        |
+| Q5  | "Last 7 days" = rolling 7 × 24 h                                                                                                                         |
+| Q6  | History is one compact block in the popup, hidden when empty; no separate page in M2                                                                     |
+| Q7  | Blocked page: keep DNR `block`, then move the tab with `tabs.update` (a `redirect` would need host permissions for every site and a web-accessible page) |
+| Q8  | Keep `"incognito": "spanning"`; skip the tab move in Incognito tabs (our page can't load there); known limitation                                        |
+| Q9  | Act only on main frame + `ERR_BLOCKED_BY_CLIENT` + not prerender + active session + URL on the list                                                      |
+| Q10 | `tabs.get` first; move the tab only if it still shows the same list domain                                                                               |
+| Q11 | At the end, the blocked page shows a link back, never an automatic jump                                                                                  |
+| Q12 | History comes from its own `getHistory` command, not every `getState` reply                                                                              |
+| Q13 | If the spike fails: try `tabs.onUpdated`, else drop S7 from M2; never add host permissions for it                                                        |
+| Q14 | Repeats are matched by domain only (the log holds no tab ids)                                                                                            |
+| Q15 | e2e helper waits for the seeded starter list, then empties it                                                                                            |
+| Q16 | The popup sends `getHistory` after the first `getState` reply, outside its busy guard; a failure hides the block                                         |
+| Q17 | Top-site ties sort alphabetically; the longest matching list entry wins; removed sites' entries stay until 90 days old                                   |
+| Q18 | No "Clear history" button in M2; idea for M3                                                                                                             |
+| Q19 | `reconcile` saves the log only when pruning removed something                                                                                            |
+
+---
+
 ## 2026-12-24: Notify is a best-effort last step
 
 **Context:** In #14, a test showed that when only the "Session complete" notification failed, the worker treated the whole end as failed: it answered the popup with the old session and set the retry alarm, although the session was already saved as over and the sites unblocked.
